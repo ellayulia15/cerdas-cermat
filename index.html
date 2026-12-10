@@ -1,0 +1,2542 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cerdas Cermat Wawasan - Kompetisi & Olimpiade</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background: radial-gradient(circle at top, #1e293b 0%, #0f172a 55%, #020617 100%);
+      color: #f8fafc;
+      min-height: 100vh;
+    }
+    .glass-card {
+      background: rgba(15, 23, 42, 0.78);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      box-shadow: 0 18px 40px -15px rgba(0, 0, 0, 0.65);
+    }
+    .btn-3d {
+      transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.15s ease;
+    }
+    .btn-3d:hover:not(:disabled) {
+      transform: translateY(-2px);
+      filter: brightness(1.06);
+    }
+    .btn-3d:active:not(:disabled) {
+      transform: translateY(1px);
+    }
+    @keyframes pulseGlow {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.55); }
+      50% { box-shadow: 0 0 24px 6px rgba(245, 158, 11, 0.35); }
+    }
+    .rebut-pulse {
+      animation: pulseGlow 1.3s infinite;
+    }
+  </style>
+</head>
+<body class="antialiased selection:bg-amber-400 selection:text-slate-950">
+  <div id="app" class="min-h-screen flex flex-col"></div>
+
+  <script>
+    // =========================================================================
+    // 1. UTILITAS AUDIO & KOMENTATOR (WEB AUDIO API + WEB SPEECH API)
+    // =========================================================================
+    const AudioFX = (() => {
+      let ctx = null;
+      let enabled = true;
+      function getCtx() {
+        if (!ctx && typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext)) {
+          ctx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (ctx && ctx.state === 'suspended') ctx.resume();
+        return ctx;
+      }
+      function playTone(freq, duration = 0.16, type = 'sine', vol = 0.14, delay = 0) {
+        if (!enabled) return;
+        try {
+          const c = getCtx();
+          if (!c) return;
+          const osc = c.createOscillator();
+          const gain = c.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, c.currentTime + delay);
+          gain.gain.setValueAtTime(vol, c.currentTime + delay);
+          gain.gain.exponentialRampToValueAtTime(0.001, c.currentTime + delay + duration);
+          osc.connect(gain);
+          gain.connect(c.destination);
+          osc.start(c.currentTime + delay);
+          osc.stop(c.currentTime + delay + duration);
+        } catch (e) {}
+      }
+      return {
+        isEnabled: () => enabled,
+        toggle: () => { enabled = !enabled; return enabled; },
+        click: () => playTone(520, 0.08, 'triangle', 0.1),
+        buzz: () => {
+          playTone(680, 0.14, 'sawtooth', 0.16, 0);
+          playTone(920, 0.22, 'square', 0.14, 0.1);
+        },
+        correct: () => {
+          playTone(523.25, 0.12, 'triangle', 0.16, 0);
+          playTone(659.25, 0.12, 'triangle', 0.16, 0.1);
+          playTone(783.99, 0.25, 'triangle', 0.18, 0.2);
+        },
+        wrong: () => {
+          playTone(230, 0.2, 'sawtooth', 0.15, 0);
+          playTone(185, 0.3, 'sawtooth', 0.15, 0.16);
+        },
+        timeout: () => {
+          playTone(300, 0.16, 'square', 0.12, 0);
+          playTone(240, 0.28, 'square', 0.12, 0.15);
+        },
+        fanfare: () => {
+          [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) => {
+            playTone(f, 0.22, 'triangle', 0.16, idx * 0.12);
+          });
+        }
+      };
+    })();
+
+    const MCCommentator = (() => {
+      let voiceEnabled = true;
+      let currentText = 'Selamat datang di arena Cerdas Cermat Wawasan! Atur mode lomba, kategori soal, dan susunan tim untuk memulai.';
+      const variants = {
+        matchStart: [
+          'Selamat datang di panggung utama Cerdas Cermat Wawasan bidang {category}! Semua tim telah siap, mari kita mulai babak pertama!',
+          'Lampu arena menyala! Kompetisi Cerdas Cermat Wawasan kategori {category} resmi dimulai! Fokus dan raih poin tertinggi!'
+        ],
+        reguPackageStart: [
+          'Saat ini paket soal untuk {team}! Bersiaplah menjawab {total} soal tantangan secara beruntun!',
+          'Giliran penuh bagi {team}! Paket {total} soal utama siap diuji, tunjukkan ketajaman wawasan kalian!'
+        ],
+        reguQuestion: [
+          'Soal nomor {num} untuk {team}. Perhatikan pertanyaan dengan saksama!',
+          'Lanjut ke soal ke-{num} bagi {team}. Waktu 50 detik untuk menjawab!'
+        ],
+        correctMain: [
+          'Jawaban benar, poin 100 untuk {team}! Luar biasa tepat!',
+          'Jawaban benar, poin 100 untuk {team}! Tambahan angka penuh yang sangat meyakinkan!'
+        ],
+        wrongMain: [
+          'Jawaban salah! Kesempatan kini terbuka sebagai soal lemparan selama 10 detik! Siapa cepat menekan tombol Rebut?',
+          'Jawaban salah! Soal dilemparkan kepada tim lain selama 10 detik, ayo segera rebut!'
+        ],
+        timeoutMain: [
+          'Waktu habis! Soal ini dilemparkan kepada tim lain selama 10 detik! Tekan tombol Rebut sekarang!',
+          'Waktu habis! Peluang emas bagi tim lain untuk merebut soal lemparan dalam 10 detik!'
+        ],
+        rebutLemparanWin: [
+          'Soal lemparan direbut {team}! Waktu 5 detik untuk menjawab!',
+          'Cepat sekali! Soal lemparan direbut {team}! Segera pilih jawaban dalam 5 detik!'
+        ],
+        correctRebutLemparan: [
+          'Jawaban benar, poin 50 untuk {team}! Eksekusi rebutan yang gemilang!',
+          'Jawaban benar, poin 50 untuk {team}! Tambahan berharga dari soal lemparan!'
+        ],
+        wrongRebutLemparan: [
+          'Jawaban salah! Sayang sekali, poin {team} dikurangi 50!',
+          'Kurang tepat! Penalti minus 50 poin untuk {team}!'
+        ],
+        timeoutRebutLemparan: [
+          'Waktu habis! Kesempatan 5 detik berlalu, poin {team} dikurangi 50!',
+          'Waktu habis! Penalti minus 50 poin untuk {team}!'
+        ],
+        lemparanExpired: [
+          'Waktu rebutan 10 detik habis dan tidak ada tim yang menekan tombol. Soal hangus, lanjut ke soal berikutnya!',
+          'Tidak ada yang merebut soal lemparan ini. Mari kita lanjutkan ke pertanyaan berikutnya!'
+        ],
+        rebutanStart: [
+          'Babak Rebutan dimulai! Siapa tercepat menekan tombol rebutan dalam 50 detik, dia yang berhak menjawab dalam 5 detik!',
+          'Inilah Babak Rebutan! Seluruh tim bersaing kecepatan buzzer selama 50 detik. Benar plus 100, salah minus 100!'
+        ],
+        rebutanWin: [
+          'Rebutan dimenangkan {team}! Waktu 5 detik untuk menentukan jawaban!',
+          'Buzzer ditekan lebih dulu oleh {team}! Segera kunci jawabanmu dalam 5 detik!'
+        ],
+        correctRebutan: [
+          'Jawaban benar, poin 100 untuk {team}! Kecepatan dan ketepatan yang luar biasa!',
+          'Jawaban benar, poin 100 untuk {team}! Klasemen semakin memanas!'
+        ],
+        wrongRebutan: [
+          'Jawaban salah! Risiko babak rebutan, skor {team} dikurangi 100 poin!',
+          'Kurang tepat! Penalti minus 100 poin untuk {team}!'
+        ],
+        timeoutRebutan: [
+          'Waktu habis! Kesempatan 5 detik habis, skor {team} dikurangi 100 poin!',
+          'Waktu habis! Terlambat mengunci jawaban, minus 100 poin untuk {team}!'
+        ],
+        rebutanExpired: [
+          'Waktu 50 detik habis tanpa ada tim yang menekan tombol rebutan. Lanjut ke soal rebutan berikutnya!',
+          'Semua tim berhati-hati hingga 50 detik berlalu. Kita lanjut ke soal berikutnya!'
+        ],
+        tieBreakerStart: [
+          'Skor teratas imbang! Pertandingan berlanjut ke Babak Tie-Breaker Penentu Juara!',
+          'Kedudukan seri di puncak klasemen! Satu soal penentu kecepatan akan menentukan sang juara!'
+        ],
+        matchEnd: [
+          'Pertandingan selesai! Selamat kepada {winner} sebagai Juara Cerdas Cermat Wawasan dengan skor {score} poin!',
+          'Luar biasa! Peluit akhir berbunyi dan {winner} keluar sebagai kampiun dengan raihan {score} poin!'
+        ]
+      };
+
+      function speak(text) {
+        if (!voiceEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+        try {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(text);
+          utter.lang = 'id-ID';
+          utter.rate = 1.06;
+          utter.pitch = 1.05;
+          window.speechSynthesis.speak(utter);
+        } catch (e) {}
+      }
+
+      function announce(key, params = {}) {
+        const list = variants[key] || [''];
+        const tpl = list[Math.floor(Math.random() * list.length)];
+        let msg = tpl;
+        Object.keys(params).forEach(k => {
+          msg = msg.replaceAll(`{${k}}`, String(params[k]));
+        });
+        currentText = msg;
+        speak(msg);
+        return msg;
+      }
+
+      return {
+        getText: () => currentText,
+        setText: (t) => { currentText = t; },
+        isVoiceEnabled: () => voiceEnabled,
+        toggleVoice: () => {
+          voiceEnabled = !voiceEnabled;
+          if (!voiceEnabled && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+            window.speechSynthesis.cancel();
+          }
+          return voiceEnabled;
+        },
+        announce
+      };
+    })();
+
+    // =========================================================================
+    // 2. BANK SOAL 1.000+ BUTIR (TWK, PENGETAHUAN UMUM, IPS, PAI) + ANTI-REPEAT
+    // =========================================================================
+    const CATEGORIES = {
+      TWK: 'Tes Wawasan Kebangsaan (TWK)',
+      UMUM: 'Pengetahuan Umum',
+      IPS: 'Olimpiade IPS',
+      PAI: 'Olimpiade Pendidikan Agama Islam (PAI)',
+      CAMPURAN: 'Campuran / Multi-Topik'
+    };
+
+    const QUESTION_BANK = (() => {
+      const bank = [];
+      let seq = 1;
+
+      function shuffleOptions(optsArray, correctIdx) {
+        const tagged = optsArray.map((text, idx) => ({ text, isCorrect: idx === correctIdx }));
+        for (let i = tagged.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [tagged[i], tagged[j]] = [tagged[j], tagged[i]];
+        }
+        const keys = ['A', 'B', 'C', 'D'];
+        const opsi = {};
+        let jawaban = 'A';
+        tagged.forEach((item, idx) => {
+          opsi[keys[idx]] = item.text;
+          if (item.isCorrect) jawaban = keys[idx];
+        });
+        return { opsi, jawaban };
+      }
+
+      function addQ(kategori, topik, pertanyaan, optsArray, correctIdx, pembahasan) {
+        const { opsi, jawaban } = shuffleOptions(optsArray, correctIdx);
+        bank.push({
+          id: `${kategori}_${String(seq++).padStart(4, '0')}`,
+          kategori,
+          topik,
+          pertanyaan,
+          opsi,
+          jawaban,
+          pembahasan
+        });
+      }
+
+      // -----------------------------------------------------------------------
+      // A. TES WAWASAN KEBANGSAAN (TWK) - Penalaran Kasus & Konsep Dasar CPNS
+      // -----------------------------------------------------------------------
+      const twkSeeds = [
+        // 1. Nasionalisme
+        ['Nasionalisme', 'Sikap bangga menggunakan produk dalam negeri serta melestarikan budaya lokal merupakan wujud nyata dari nilai...', ['Nasionalisme', 'Chauvinisme', 'Etnosentrisme', 'Primordialisme'], 0, 'Nasionalisme menumbuhkan cinta tanah air tanpa merendahkan bangsa lain.'],
+        ['Nasionalisme', 'Peristiwa Sumpah Pemuda pada 28 Oktober 1928 menjadi tonggak penting nasionalisme Indonesia karena menegaskan...', ['Satu nusa, satu bangsa, dan satu bahasa persatuan', 'Pembentukan kabinet pertama Republik Indonesia', 'Penyerahan kedaulatan dari Belanda ke Indonesia', 'Berdirinya organisasi Budi Utomo di Jakarta'], 0, 'Sumpah Pemuda menyatukan tekad pemuda lintas daerah dalam satu identitas kebangsaan Indonesia.'],
+        ['Nasionalisme', 'Semangat nasionalisme yang berlebihan hingga menganggap bangsa sendiri paling unggul dan merendahkan bangsa lain disebut...', ['Chauvinisme', 'Patriotisme', 'Humanisme', 'Kosmopolitanisme'], 0, 'Chauvinisme adalah paham cinta tanah air yang sempit dan fanatik berlebihan.'],
+        ['Nasionalisme', 'Organisasi pergerakan modern pertama di Indonesia yang didirikan pada 20 Mei 1908 dan diperingati sebagai Hari Kebangkitan Nasional adalah...', ['Budi Utomo', 'Sarekat Islam', 'Indische Partij', 'Perhimpunan Indonesia'], 0, 'Budi Utomo didirikan oleh Dr. Soetomo dan para mahasiswa STOVIA pada 20 Mei 1908.'],
+        ['Nasionalisme', 'Pencipta lagu kebangsaan Indonesia Raya yang pertama kali diperdengarkan pada Kongres Pemuda II adalah...', ['Wage Rudolf Supratman', 'Ismail Marzuki', 'Cornel Simanjuntak', 'Kusbini'], 0, 'W.R. Supratman memperdengarkan lagu Indonesia Raya dengan biola pada 28 Oktober 1928.'],
+        ['Nasionalisme', 'Ketika terjadi bencana alam di wilayah lain di Indonesia, warga dari berbagai daerah menggalang bantuan tanpa memandang asal suku. Sikap ini mencerminkan...', ['Solidaritas kebangsaan dan persatuan nasional', 'Kepentingan ekonomi antardaerah', 'Sikap primordialisme kedaerahan', 'Netralitas sosial semata'], 0, 'Rasa senasib sepenanggungan memperkuat ikatan persatuan bangsa Indonesia.'],
+        ['Nasionalisme', 'Dalam rapat perencanaan pembangunan daerah, seorang tokoh mengusulkan agar program prioritas tetap selaras dengan kepentingan nasional di atas kepentingan golongan. Hal ini mencerminkan prinsip...', ['Mengutamakan kepentingan bangsa dan negara di atas kepentingan pribadi/golongan', 'Sentralisasi kekuasaan mutlak', 'Penyeragaman budaya lokal', 'Eksklusivisme kelompok mayoritas'], 0, 'Nasionalisme menuntut penempatan kepentingan nasional di atas kepentingan sektoral.'],
+        // 2. Integritas
+        ['Integritas', 'Keselarasan antara pikiran, perkataan, dan perbuatan yang berpegang teguh pada prinsip moral disebut...', ['Integritas', 'Kompromi', 'Popularitas', 'Senioritas'], 0, 'Integritas bermakna konsistensi antara nilai etika yang diyakini dengan tindakan nyata.'],
+        ['Integritas', 'Komisi Pemberantasan Korupsi (KPK) menanamkan 9 nilai antikorupsi, di antaranya jujur, peduli, mandiri, disiplin, tanggung jawab, kerja keras, sederhana, berani, dan...', ['Adil', 'Ambisius', 'Eksklusif', 'Pragmatis'], 0, 'Sembilan nilai antikorupsi KPK: Jujur, Peduli, Mandiri, Disiplin, Tanggung jawab, Kerja keras, Sederhana, Berani, dan Adil.'],
+        ['Integritas', 'Pemberian dalam arti luas kepada penyelenggara negara yang berkaitan dengan jabatannya dan berlawanan dengan kewajibannya disebut...', ['Gratifikasi', 'Restitusi', 'Subsidi', 'Remunerasi'], 0, 'Gratifikasi diatur dalam UU Tipikor sebagai pemberian yang berpotensi menimbulkan konflik kepentingan.'],
+        ['Integritas', 'Seorang pegawai pelayanan publik menolak bingkisan dari pemohon izin yang berharap berkasnya diproses lebih cepat dari antrean. Sikap pegawai tersebut menunjukkan nilai...', ['Integritas dan keadilan dalam pelayanan', 'Ketidakramahan terhadap masyarakat', 'Kaku terhadap inovasi pelayanan', 'Penolakan kerja sama antarlembaga'], 0, 'Menolak pemberian tidak sah demi menjaga keadilan antrean merupakan wujud integritas aparatur.'],
+        ['Integritas', 'Benturan kepentingan (conflict of interest) dapat dicegah di lingkungan pelayanan publik dengan cara...', ['Transparansi dan objektivitas pengambilan keputusan', 'Mengutamakan kerabat dekat dalam seleksi', 'Menutup akses informasi publik', 'Menerima komisi di luar ketentuan'], 0, 'Transparansi dan akuntabilitas mencegah penyalahgunaan wewenang akibat konflik kepentingan.'],
+        ['Integritas', 'Seorang bendahara menemukan kelebihan dana perjalanan dinas sebesar Rp250.000 yang tidak terpakai dan segera mengembalikannya ke kas negara. Tindakan ini mencerminkan...', ['Kejujuran dan akuntabilitas pengelolaan anggaran', 'Ketidakmampuan menyerap anggaran', 'Kepatuhan karena takut diaudit saja', 'Pemborosan administrasi keuangan'], 0, 'Mengembalikan sisa dana yang bukan haknya merupakan wujud nyata kejujuran dan tanggung jawab.'],
+        // 3. Bela Negara
+        ['Bela Negara', 'Menurut Pasal 27 Ayat (3) UUD NRI Tahun 1945, setiap warga negara berhak dan wajib ikut serta dalam upaya...', ['Pembelaan negara', 'Pemilihan kepala daerah', 'Pengelolaan BUMN', 'Penyusunan anggaran desa'], 0, 'Pasal 27 Ayat (3) UUD 1945 menegaskan hak dan kewajiban setiap warga negara dalam pembelaan negara.'],
+        ['Bela Negara', 'Pertempuran 10 November 1945 di Surabaya yang diperingati sebagai Hari Pahlawan dipicu oleh ultimatum sekutu setelah tewasnya...', ['Brigadir Jenderal A.W.S. Mallaby', 'Jenderal Sudirman', 'Letnan Kolonel Isdiman', 'Kapten Pierre Tendean'], 0, 'Tewasnya Brigjen Mallaby memicu ultimatum Sekutu yang ditolak arek-arek Surabaya pimpinan Bung Tomo.'],
+        ['Bela Negara', 'Sistem pertahanan dan keamanan negara Indonesia menempatkan TNI dan Polri sebagai kekuatan utama, sedangkan rakyat berperan sebagai...', ['Kekuatan pendukung', 'Kekuatan cadangan luar negeri', 'Pengamat netral', 'Pihak non-kombatan mutlak'], 0, 'Pasal 30 Ayat (2) UUD 1945 mengatur Sishankamrata dengan TNI/Polri sebagai kekuatan utama dan rakyat sebagai kekuatan pendukung.'],
+        ['Bela Negara', 'Ancaman terhadap kedaulatan negara di era digital seperti penyebaran hoaks pemecah belah persatuan termasuk kategori ancaman...', ['Nonmiliter di bidang sosial budaya dan informasi', 'Militer konvensional', 'Agresi teritorial langsung', 'Bencana geologis'], 0, 'Ancaman nonmiliter berdimensi ideologi, politik, ekonomi, sosial budaya, serta teknologi informasi.'],
+        ['Bela Negara', 'Seorang tenaga medis tetap bertugas melayani pasien di daerah terpencil dengan penuh dedikasi. Tindakan tersebut merupakan wujud bela negara melalui...', ['Pengabdian sesuai profesi untuk kesejahteraan bangsa', 'Wajib militer bersenjata', 'Tugas diplomasi luar negeri', 'Pengawasan keamanan perbatasan'], 0, 'Salah satu nilai dasar bela negara adalah pengabdian sesuai dengan profesi masing-masing.'],
+        ['Bela Negara', 'Lima nilai dasar bela negara meliputi cinta tanah air, sadar berbangsa dan bernegara, setia pada Pancasila sebagai ideologi negara, rela berkorban untuk bangsa dan negara, serta...', ['Memiliki kemampuan awal bela negara', 'Menguasai teknologi persenjataan berat', 'Menjadi anggota organisasi politik', 'Menolak kerja sama internasional'], 0, 'Kemampuan awal bela negara mencakup kesiapan fisik maupun mental dalam menghadapi tantangan bangsa.'],
+        // 4. Empat Konsensus Kebangsaan
+        ['Empat Konsensus', 'Empat konsensus dasar kehidupan berbangsa dan bernegara Indonesia meliputi Pancasila, UUD NRI Tahun 1945, NKRI, dan...', ['Bhinneka Tunggal Ika', 'Wawasan Nusantara', 'Ketahanan Nasional', 'Trias Politika'], 0, 'Empat konsensus kebangsaan: Pancasila, UUD 1945, NKRI, dan Bhinneka Tunggal Ika.'],
+        ['Empat Konsensus', 'Rumusan dasar negara Pancasila yang sah dan mengikat tercantum dalam Pembukaan UUD NRI Tahun 1945 pada alinea ke-...', ['Empat', 'Pertama', 'Kedua', 'Ketiga'], 0, 'Alinea keempat Pembukaan UUD 1945 memuat tujuan negara serta lima sila Pancasila.'],
+        ['Empat Konsensus', 'Semboyan Bhinneka Tunggal Ika berasal dari kitab Sutasoma karangan...', ['Mpu Tantular', 'Mpu Prapanca', 'Mpu Sedah', 'Mpu Panuluh'], 0, 'Kitab Sutasoma ditulis oleh Mpu Tantular pada masa Kerajaan Majapahit.'],
+        ['Empat Konsensus', 'Bentuk negara Indonesia menurut Pasal 1 Ayat (1) UUD NRI Tahun 1945 adalah Negara Kesatuan yang berbentuk...', ['Republik', 'Federasi', 'Serikat', 'Monarki Konstitusional'], 0, 'Pasal 1 Ayat (1) UUD 1945 berbunyi: Negara Indonesia ialah Negara Kesatuan, yang berbentuk Republik.'],
+        ['Empat Konsensus', 'Lembaga negara yang berwenang menguji undang-undang terhadap Undang-Undang Dasar serta memutus sengketa hasil pemilu adalah...', ['Mahkamah Konstitusi', 'Mahkamah Agung', 'Komisi Yudisial', 'Dewan Perwakilan Daerah'], 0, 'Wewenang Mahkamah Konstitusi tercantum dalam Pasal 24C UUD NRI Tahun 1945.'],
+        ['Empat Konsensus', 'Panitia Sembilan berhasil merumuskan rancangan dasar negara pada tanggal 22 Juni 1945 yang dikenal dengan nama...', ['Piagam Jakarta (Jakarta Charter)', 'Dasasila Bandung', 'Traktat London', 'Dekrit Presiden'], 0, 'Piagam Jakarta ditandatangani oleh Panitia Sembilan pada 22 Juni 1945 sebelum disahkan PPKI pada 18 Agustus 1945.'],
+        ['Empat Konsensus', 'Cara pandang dan sikap bangsa Indonesia mengenai diri dan lingkungannya yang serba beragam dengan mengutamakan persatuan dan kesatuan wilayah disebut...', ['Wawasan Nusantara', 'Politik Bebas Aktif', 'Otonomi Khusus', 'Desentralisasi Fiskal'], 0, 'Wawasan Nusantara memandang kepulauan Indonesia sebagai satu kesatuan politik, ekonomi, sosial budaya, dan pertahanan keamanan.'],
+        // 5. Bahasa Indonesia
+        ['Bahasa Indonesia', 'Kedudukan Bahasa Indonesia sebagai bahasa negara secara resmi tercantum dalam UUD NRI Tahun 1945 pada Pasal...', ['36', '35', '36A', '36B'], 0, 'Pasal 36 UUD 1945 menyatakan bahwa Bahasa Negara ialah Bahasa Indonesia.'],
+        ['Bahasa Indonesia', 'Manakah penulisan kata baku yang sesuai dengan kaidah EYD V / KBBI?', ['Apotek dan analisis', 'Apotik dan analisa', 'Apotek dan analisa', 'Apotik dan analisis'], 0, 'Bentuk baku dalam KBBI adalah "apotek" dan "analisis".'],
+        ['Bahasa Indonesia', 'Manakah kalimat berikut yang merupakan kalimat efektif?', ['Para siswa sedang mengikuti upacara bendera di lapangan.', 'Para siswa-siswa sedang mengikuti upacara bendera.', 'Bagi semua peserta diharapkan hadir tepat waktu.', 'Demi untuk kelancaran acara, hadirin dimohon tenang.'], 0, 'Kata "para" sudah bermakna jamak sehingga tidak perlu diikuti bentuk ulang "siswa-siswa".'],
+        ['Bahasa Indonesia', 'Penulisan kata depan "di" yang tepat terdapat pada kalimat...', ['Ibu membeli sayur di pasar tradisional.', 'Buku itu diletakkan dimeja belajar.', 'Surat tersebut sudah dikirimkan kepada pihak terkait.', 'Adik sedang bermain dihalaman rumah.'], 0, 'Kata depan "di" yang menunjukkan tempat ditulis terpisah dari kata yang mengikutinya ("di pasar").'],
+        ['Bahasa Indonesia', 'Penulisan huruf kapital yang tepat sesuai EYD V terdapat pada kalimat...', ['Presiden meresmikan bendungan baru di Provinsi Jawa Timur.', 'presiden meresmikan bendungan baru di provinsi Jawa Timur.', 'Presiden meresmikan Bendungan Baru di provinsi jawa timur.', 'Presiden Meresmikan Bendungan Baru Di Provinsi Jawa Timur.'], 0, 'Nama jabatan tanpa diikuti nama orang ditulis kecil, sedangkan nama provinsi ditulis dengan huruf awal kapital.'],
+        ['Bahasa Indonesia', 'Makna istilah "akselerasi" dalam konteks pembangunan nasional adalah...', ['Percepatan', 'Pemerataan', 'Pengawasan', 'Pemeliharaan'], 0, 'Menurut KBBI, akselerasi berarti percepatan atau peningkatan kecepatan.']
+      ];
+
+      // -----------------------------------------------------------------------
+      // B. PENGETAHUAN UMUM TINGKAT SD - Simbol Negara, Geografi, Budaya, Sains
+      // -----------------------------------------------------------------------
+      const umumSeeds = [
+        ['Simbol Negara', 'Jumlah bulu pada masing-masing sayap burung Garuda Pancasila yang melambangkan tanggal kemerdekaan Indonesia adalah...', ['17 helai', '8 helai', '19 helai', '45 helai'], 0, 'Sayap Garuda Pancasila berjumlah 17 helai pada tiap sisi, melambangkan tanggal 17 Agustus.'],
+        ['Simbol Negara', 'Hari Pendidikan Nasional (Hardiknas) diperingati setiap tanggal 2 Mei bertepatan dengan hari lahir tokoh pendidikan...', ['Ki Hajar Dewantara', 'R.A. Kartini', 'Dewi Sartika', 'Mohammad Syafei'], 0, 'Ki Hajar Dewantara lahir pada 2 Mei 1889 dan dijuluki Bapak Pendidikan Nasional.'],
+        ['Sejarah & Pahlawan', 'Kerajaan Hindu tertua di Indonesia yang berdiri sekitar abad ke-4 Masehi di Kalimantan Timur adalah...', ['Kerajaan Kutai', 'Kerajaan Tarumanegara', 'Kerajaan Sriwijaya', 'Kerajaan Majapahit'], 0, 'Kerajaan Kutai dengan raja terkenal Mulawarman meninggalkan prasasti Yupa di Kalimantan Timur.'],
+        ['Sejarah & Pahlawan', 'Proklamasi Kemerdekaan Indonesia dibacakan oleh Ir. Soekarno didampingi Drs. Moh. Hatta pada tanggal 17 Agustus 1945 di...', ['Jalan Pegangsaan Timur Nomor 56, Jakarta', 'Jalan Imam Bonjol Nomor 1, Jakarta', 'Lapangan Ikada, Jakarta', 'Rengasdengklok, Karawang'], 0, 'Proklamasi dibacakan di kediaman Ir. Soekarno, Jl. Pegangsaan Timur No. 56 Jakarta.'],
+        ['Sejarah & Pahlawan', 'Pahlawan nasional wanita dari Aceh yang gigih memimpin perlawanan rakyat melawan penjajah Belanda hingga gugur di Sumedang adalah...', ['Cut Nyak Dien', 'Martha Christina Tiahahu', 'R.A. Kartini', 'Nyi Ageng Serang'], 0, 'Cut Nyak Dien adalah pahlawan nasional asal Aceh yang berjuang bersama Teuku Umar.'],
+        ['Geografi & Transportasi', 'Jumlah provinsi di Negara Kesatuan Republik Indonesia saat ini adalah...', ['38 provinsi', '34 provinsi', '36 provinsi', '37 provinsi'], 0, 'Indonesia memiliki 38 provinsi setelah pemekaran di wilayah Papua.'],
+        ['Geografi & Transportasi', 'Selat yang memisahkan Pulau Jawa dan Pulau Sumatra adalah...', ['Selat Sunda', 'Selat Malaka', 'Selat Bali', 'Selat Makassar'], 0, 'Selat Sunda terletak di antara Pulau Jawa dan Pulau Sumatra.'],
+        ['Geografi & Transportasi', 'Bandara Internasional Soekarno-Hatta terletak di kota...', ['Tangerang, Banten', 'Bekasi, Jawa Barat', 'Bogor, Jawa Barat', 'Depok, Jawa Barat'], 0, 'Bandara Internasional Soekarno-Hatta berlokasi di Kota Tangerang, Provinsi Banten.'],
+        ['Geografi & Transportasi', 'Danau vulkanik terbesar di Indonesia yang berada di Provinsi Sumatra Utara dan memiliki Pulau Samosir di tengahnya adalah...', ['Danau Toba', 'Danau Singkarak', 'Danau Sentani', 'Danau Poso'], 0, 'Danau Toba di Sumatra Utara merupakan danau vulkanik terbesar di Indonesia dan Asia Tenggara.'],
+        ['Geografi & Transportasi', 'Gunung tertinggi di Indonesia yang puncaknya diselimuti salju abadi di Papua adalah...', ['Puncak Jaya (Carstensz Pyramid)', 'Gunung Kerinci', 'Gunung Semeru', 'Gunung Rinjani'], 0, 'Puncak Jaya di Pegunungan Sudirman Papua memiliki ketinggian sekitar 4.884 meter di atas permukaan laut.'],
+        ['Geografi & Transportasi', 'Samudra terluas di dunia yang berbatasan langsung dengan wilayah timur Indonesia adalah...', ['Samudra Pasifik', 'Samudra Hindia', 'Samudra Atlantik', 'Samudra Arktik'], 0, 'Samudra Pasifik merupakan samudra terluas dan terdalam di dunia.'],
+        ['Budaya Nusantara', 'Alat musik tradisional asal Jawa Barat yang terbuat dari bambu dan dimainkan dengan cara digoyangkan adalah...', ['Angklung', 'Sasando', 'Kolintang', 'Tifa'], 0, 'Angklung berasal dari Jawa Barat dan telah diakui UNESCO sebagai warisan budaya takbenda.'],
+        ['Budaya Nusantara', 'Tari Saman yang terkenal dengan gerakan tangan serempak berkecepatan tinggi berasal dari provinsi...', ['Aceh', 'Sumatra Barat', 'Riau', 'Sumatra Utara'], 0, 'Tari Saman merupakan tarian tradisional masyarakat Gayo di Provinsi Aceh.'],
+        ['Budaya Nusantara', 'Rumah adat Tongkonan yang memiliki atap melengkung menyerupai perahu berasal dari suku...', ['Toraja, Sulawesi Selatan', 'Minangkabau, Sumatra Barat', 'Dayak, Kalimantan Tengah', 'Asmat, Papua Selatan'], 0, 'Tongkonan adalah rumah adat tradisional masyarakat Toraja.'],
+        ['Budaya Nusantara', 'Permainan tradisional yang dimainkan dengan melompati kotak-kotak yang digambar di tanah menggunakan satu kaki disebut...', ['Engklek', 'Congklak', 'Gobak Sodor', 'Egrang'], 0, 'Engklek dimainkan dengan melompat menggunakan satu kaki pada petak-petak gambar di tanah.'],
+        ['Lembaga & ASEAN', 'Markas besar Sekretariat ASEAN berada di kota...', ['Jakarta, Indonesia', 'Kuala Lumpur, Malaysia', 'Bangkok, Thailand', 'Singapura'], 0, 'Sekretariat ASEAN berkedudukan di Jakarta Selatan, Indonesia.'],
+        ['Olahraga & Seni', 'Pesta olahraga terbesar negara-negara di kawasan Asia Tenggara yang diselenggarakan setiap dua tahun sekali disebut...', ['SEA Games', 'Asian Games', 'Olimpiade', 'Piala Thomas'], 0, 'SEA Games (Southeast Asian Games) diikuti negara-negara Asia Tenggara.'],
+        ['Sains Dasar', 'Proses pembuatan makanan pada tumbuhan hijau dengan bantuan cahaya matahari dan klorofil disebut...', ['Fotosintesis', 'Respirasi', 'Transpirasi', 'Fermentasi'], 0, 'Fotosintesis mengubah karbon dioksida dan air menjadi glukosa dan oksigen dengan bantuan cahaya matahari.'],
+        ['Sains Dasar', 'Planet terbesar dalam sistem Tata Surya kita adalah...', ['Jupiter', 'Saturnus', 'Uranus', 'Neptunus'], 0, 'Jupiter merupakan planet raksasa gas terbesar di Tata Surya.'],
+        ['Sains Dasar', 'Perubahan wujud benda dari gas langsung menjadi padat tanpa melalui fase cair disebut...', ['Mengkristal (deposisi)', 'Menyublim', 'Mengembun', 'Membeku'], 0, 'Contoh mengkristal adalah terbentuknya salju atau bunga es dari uap air.']
+      ];
+
+      // -----------------------------------------------------------------------
+      // C. OLIMPIADE IPS TINGKAT SD - Geografi, SDA, Budaya, Ekonomi, Sejarah
+      // -----------------------------------------------------------------------
+      const ipsSeeds = [
+        ['Letak & Kenampakan Alam', 'Secara astronomis, wilayah Indonesia terletak pada koordinat...', ['6° LU – 11° LS dan 95° BT – 141° BT', '6° LS – 11° LU dan 95° BB – 141° BB', '11° LU – 6° LS dan 90° BT – 145° BT', '0° LU – 15° LS dan 95° BT – 135° BT'], 0, 'Letak astronomis Indonesia berada di 6° LU – 11° LS dan 95° BT – 141° BT.'],
+        ['Flora, Fauna & SDA', 'Garis khayal yang memisahkan tipe fauna Indonesia bagian barat (Asiatis) dengan bagian tengah (Peralihan) adalah...', ['Garis Wallace', 'Garis Weber', 'Garis Khatulistiwa', 'Garis Bujur'], 0, 'Garis Wallace memisahkan fauna Asiatis dan Peralihan, sedangkan Garis Weber memisahkan Peralihan dan Australis.'],
+        ['Flora, Fauna & SDA', 'Pelestarian makhluk hidup di dalam habitat aslinya seperti Taman Nasional Ujung Kulon disebut pelestarian...', ['In situ', 'Ex situ', 'Reboisasi', 'Terasering'], 0, 'Pelestarian in situ dilakukan di habitat asli organisme tersebut.'],
+        ['Flora, Fauna & SDA', 'Penanaman kembali hutan yang gundul untuk mencegah banjir dan tanah longsor disebut...', ['Reboisasi', 'Abrasi', 'Erosi', 'Urbanisasi'], 0, 'Reboisasi adalah penghijauan kembali kawasan hutan yang telah ditebang atau gundul.'],
+        ['Keragaman Budaya', 'Rumah adat Honai yang berbentuk bulat dengan atap jerami untuk menahan udara dingin berasal dari masyarakat...', ['Papua Pegunungan', 'Kalimantan Barat', 'Nusa Tenggara Timur', 'Sulawesi Utara'], 0, 'Honai adalah rumah adat khas masyarakat pegunungan di Papua.'],
+        ['Interaksi & Kerja Sama', 'Syarat utama terjadinya interaksi sosial dalam masyarakat adalah adanya...', ['Kontak sosial dan komunikasi', 'Konflik dan persaingan', 'Urbanisasi dan modernisasi', 'Peraturan dan sanksi hukum'], 0, 'Menurut Soerjono Soekanto, interaksi sosial memerlukan kontak sosial dan komunikasi.'],
+        ['Interaksi & Kerja Sama', 'Lima negara pendiri ASEAN pada 8 Agustus 1967 di Bangkok adalah Indonesia, Malaysia, Thailand, Singapura, dan...', ['Filipina', 'Brunei Darussalam', 'Vietnam', 'Laos'], 0, 'Deklarasi Bangkok ditandatangani oleh perwakilan Indonesia, Malaysia, Thailand, Singapura, dan Filipina.'],
+        ['Kegiatan Ekonomi', 'Kegiatan menghasilkan atau menambah nilai guna suatu barang dan jasa disebut...', ['Produksi', 'Distribusi', 'Konsumsi', 'Promosi'], 0, 'Produksi adalah kegiatan menciptakan atau meningkatkan nilai guna barang/jasa.'],
+        ['Kegiatan Ekonomi', 'Kegiatan menyalurkan barang atau jasa dari produsen kepada konsumen disebut...', ['Distribusi', 'Produksi', 'Konsumsi', 'Investasi'], 0, 'Distribusi menjembatani hasil produksi agar sampai ke tangan konsumen.'],
+        ['Kegiatan Ekonomi', 'Badan usaha yang beranggotakan orang-seorang atau badan hukum dengan melandaskan kegiatannya berdasarkan prinsip kekeluargaan adalah...', ['Koperasi', 'Perseroan Terbatas', 'Persekutuan Komanditer', 'Firma'], 0, 'Koperasi merupakan soko guru perekonomian Indonesia yang berlandaskan asas kekeluargaan.'],
+        ['Sejarah Indonesia', 'Kerajaan maritim bercorak Buddha yang berpusat di Sumatra dan menguasai jalur perdagangan Selat Malaka adalah...', ['Kerajaan Sriwijaya', 'Kerajaan Singasari', 'Kerajaan Mataram Kuno', 'Kerajaan Kediri'], 0, 'Sriwijaya dikenal sebagai kerajaan maritim besar di Nusantara pada abad ke-7 hingga ke-11 M.'],
+        ['Sejarah Indonesia', 'Perlawanan rakyat Maluku terhadap monopoli perdagangan VOC pada tahun 1817 dipimpin oleh...', ['Kapitan Pattimura (Thomas Matulessy)', 'Sultan Hasanuddin', 'Pangeran Diponegoro', 'Tuanku Imam Bonjol'], 0, 'Kapitan Pattimura memimpin perlawanan rakyat Maluku merebut Benteng Duurstede di Saparua.'],
+        ['Sejarah Indonesia', 'Ketua Panitia Persiapan Kemerdekaan Indonesia (PPKI) yang dibentuk pada 7 Agustus 1945 adalah...', ['Ir. Soekarno', 'Dr. Radjiman Wedyodiningrat', 'Mr. Soepomo', 'Ki Hajar Dewantara'], 0, 'Ir. Soekarno menjabat sebagai Ketua PPKI dengan wakil Drs. Moh. Hatta.'],
+        ['Sejarah Indonesia', 'Perjanjian antara Indonesia dan Belanda pada tahun 1949 yang menghasilkan pengakuan kedaulatan Republik Indonesia Serikat adalah...', ['Konferensi Meja Bundar (KMB)', 'Perjanjian Linggarjati', 'Perjanjian Renville', 'Perjanjian Roem-Royen'], 0, 'Konferensi Meja Bundar (KMB) di Den Haag menghasilkan pengakuan kedaulatan pada 27 Desember 1949.']
+      ];
+
+      // -----------------------------------------------------------------------
+      // D. OLIMPIADE PAI TINGKAT SD - Tajwid, Surah/Hadis, Akidah, Fikih, Akhlak, Sejarah
+      // -----------------------------------------------------------------------
+      const paiSeeds = [
+        ['Tajwid Dasar', 'Apabila nun sukun atau tanwin bertemu dengan huruf ba (ب), maka hukum bacaan tajwidnya adalah...', ['Iqlab', 'Izhar Halqi', 'Idgham Bighunnah', 'Ikhfa Haqiqi'], 0, 'Iqlab berarti membalikkan bunyi nun sukun/tanwin menjadi mim ketika bertemu huruf ba.'],
+        ['Tajwid Dasar', 'Huruf-huruf Qalqalah yang memantul apabila berharakat sukun tergabung dalam kalimat...', ['قُطْبُ جَدٍّ (Qaf, Tha, Ba, Jim, Dal)', 'يَرْمَلُوْنَ (Ya, Ra, Mim, Lam, Waw, Nun)', 'حُرُوْفُ الْحَلْقِ (Hamzah, Ha, Kha, Ain, Ghain, Ha)', 'فَحَثَّهُ شَخْصٌ سَكَتْ'], 0, 'Lima huruf qalqalah adalah ق ط ب ج د (Qaf, Tha, Ba, Jim, Dal).'],
+        ['Surah & Hadis', 'Pesan pokok Q.S. Al-Hujurat ayat 13 mengajarkan bahwa Allah menciptakan manusia bersuku-suku dan berbangsa-bangsa agar...', ['Saling mengenal (lita’arafu) dan bertakwa', 'Saling membanggakan keturunan', 'Menguasai bangsa lain', 'Memisahkan diri dari perbedaan'], 0, 'Kemuliaan manusia di sisi Allah dinilai dari ketakwaannya, bukan suku atau status sosialnya.'],
+        ['Surah & Hadis', 'Surah Al-Ma’un mengajarkan agar umat Islam peduli kepada anak yatim dan fakir miskin serta tidak lalai dalam melaksanakan...', ['Salat', 'Puasa sunah', 'Iktikaf', 'Haji'], 0, 'Q.S. Al-Ma’un mencela orang yang mendustakan agama, yakni yang menghardik anak yatim, enggan memberi makan orang miskin, dan lalai salatnya.'],
+        ['Akidah & Rukun', 'Rukun Iman yang kelima adalah beriman kepada...', ['Hari Akhir (Hari Kiamat)', 'Kitab-kitab Allah', 'Rasul-rasul Allah', 'Qada dan Qadar'], 0, 'Urutan Rukun Iman: Allah, Malaikat, Kitab, Rasul, Hari Akhir, serta Qada dan Qadar.'],
+        ['Akidah & Rukun', 'Hari dibangkitkannya seluruh manusia dari alam kubur pada hari kiamat disebut...', ['Yaumul Ba’ats', 'Yaumul Mizan', 'Yaumul Hisab', 'Yaumul Mahsyar'], 0, 'Yaumul Ba’ats adalah hari kebangkitan manusia dari kubur.'],
+        ['Thaharah & Fikih', 'Apabila tidak ditemukan air untuk berwudu atau dalam keadaan sakit yang tidak boleh terkena air, bersuci dapat diganti dengan...', ['Tayamum menggunakan debu yang suci', 'Mandi wajib dengan air laut', 'Istinja menggunakan batu', 'Membasuh muka dengan air mawar'], 0, 'Tayamum adalah keringanan (rukhsah) bersuci menggunakan debu suci.'],
+        ['Thaharah & Fikih', 'Golongan orang yang baru masuk Islam dan masih lemah imannya sehingga berhak menerima zakat disebut...', ['Muallaf', 'Gharim', 'Riqab', 'Ibnu Sabil'], 0, 'Muallaf termasuk dalam 8 asnaf penerima zakat sebagaimana Q.S. At-Taubah ayat 60.'],
+        ['Thaharah & Fikih', 'Salat sunah yang dikerjakan pada waktu pagi hari sejak matahari naik sepenggalah hingga menjelang waktu Zuhur adalah...', ['Salat Duha', 'Salat Tahajud', 'Salat Witir', 'Salat Rawatib'], 0, 'Salat Duha dilaksanakan pada pagi hari dengan minimal 2 rakaat.'],
+        ['Akhlak Terpuji', 'Perbuatan memperlihatkan amal ibadah agar dipuji atau dilihat orang lain termasuk penyakit hati yang disebut...', ['Riya', 'Qanaah', 'Tawadhu', 'Istiqamah'], 0, 'Riya merusak keikhlasan amal karena mengharap pujian manusia selain Allah.'],
+        ['Akhlak Terpuji', 'Sikap merasa cukup dan bersyukur atas nikmat yang diberikan Allah SWT disertai usaha yang halal disebut...', ['Qanaah', 'Takabur', 'Hasad', 'Ghibah'], 0, 'Qanaah membuat hati tenang dan terhindar dari sifat serakah.'],
+        ['Khulafaur Rasyidin', 'Empat sahabat utama penerus kepemimpinan Rasulullah SAW setelah wafat disebut...', ['Khulafaur Rasyidin', 'As-Sabiqunal Awwalun', 'Ahlul Bait', 'Kaum Muhajirin'], 0, 'Khulafaur Rasyidin terdiri atas Abu Bakar Ash-Shiddiq, Umar bin Khattab, Utsman bin Affan, dan Ali bin Abi Thalib.'],
+        ['Sifat Allah & Rasul', 'Sifat wajib bagi Rasul yang berarti dapat dipercaya dalam menyampaikan wahyu adalah...', ['Amanah', 'Siddiq', 'Tabligh', 'Fathanah'], 0, 'Empat sifat wajib Rasul: Siddiq (jujur), Amanah (dapat dipercaya), Tabligh (menyampaikan), Fathanah (cerdas).'],
+        ['Sifat Allah & Rasul', 'Sifat wajib Allah SWT yang berarti Maha Mengetahui segala sesuatu adalah...', ['’Ilmun', 'Qudrat', 'Iradat', 'Hayat'], 0, 'Sifat wajib Allah ’Ilmun berarti Maha Mengetahui, lawannya adalah Jahlun (bodoh).'],
+        ['25 Nabi dan Rasul', 'Lima Rasul yang memiliki keteguhan hati dan kesabaran luar biasa dalam berdakwah dikenal dengan gelar...', ['Ulul Azmi', 'Khalilullah', 'Kalimullah', 'Zabihullah'], 0, 'Rasul Ulul Azmi adalah Nabi Nuh, Ibrahim, Musa, Isa, dan Muhammad SAW.']
+      ];
+
+      // Tambahkan seluruh soal dasar yang unik
+      const categoryGroups = [
+        { code: 'TWK', seeds: twkSeeds },
+        { code: 'UMUM', seeds: umumSeeds },
+        { code: 'IPS', seeds: ipsSeeds },
+        { code: 'PAI', seeds: paiSeeds }
+      ];
+
+      categoryGroups.forEach(g => {
+        g.seeds.forEach(s => addQ(g.code, s[0], s[1], s[2], s[3], s[4]));
+      });
+
+      // Pengayaan soal faktual unik tanpa pengulangan kalimat soal
+      const provinsiIbuKota = [
+        ['Aceh', 'Banda Aceh'], ['Sumatra Utara', 'Medan'], ['Sumatra Barat', 'Padang'], ['Riau', 'Pekanbaru'],
+        ['Kepulauan Riau', 'Tanjungpinang'], ['Jambi', 'Jambi'], ['Sumatra Selatan', 'Palembang'], ['Bangka Belitung', 'Pangkalpinang'],
+        ['Bengkulu', 'Bengkulu'], ['Lampung', 'Bandar Lampung'], ['DKI Jakarta', 'Jakarta'], ['Banten', 'Serang'],
+        ['Jawa Barat', 'Bandung'], ['Jawa Tengah', 'Semarang'], ['DI Yogyakarta', 'Yogyakarta'], ['Jawa Timur', 'Surabaya'],
+        ['Bali', 'Denpasar'], ['Nusa Tenggara Barat', 'Mataram'], ['Nusa Tenggara Timur', 'Kupang'], ['Kalimantan Barat', 'Pontianak'],
+        ['Kalimantan Tengah', 'Palangkaraya'], ['Kalimantan Selatan', 'Banjarbaru'], ['Kalimantan Timur', 'Samarinda'], ['Kalimantan Utara', 'Tanjung Selor'],
+        ['Sulawesi Utara', 'Manado'], ['Gorontalo', 'Gorontalo'], ['Sulawesi Tengah', 'Palu'], ['Sulawesi Barat', 'Mamuju'],
+        ['Sulawesi Selatan', 'Makassar'], ['Sulawesi Tenggara', 'Kendari'], ['Maluku', 'Ambon'], ['Maluku Utara', 'Sofifi'],
+        ['Papua', 'Jayapura'], ['Papua Barat', 'Manokwari'], ['Papua Selatan', 'Merauke'], ['Papua Tengah', 'Nabire'],
+        ['Papua Pegunungan', 'Wamena'], ['Papua Barat Daya', 'Sorong']
+      ];
+
+      provinsiIbuKota.forEach((item, i) => {
+        const [prov, kota] = item;
+        const d1 = provinsiIbuKota[(i + 5) % provinsiIbuKota.length][1];
+        const d2 = provinsiIbuKota[(i + 13) % provinsiIbuKota.length][1];
+        const d3 = provinsiIbuKota[(i + 21) % provinsiIbuKota.length][1];
+        if (i % 2 === 0) {
+          addQ('UMUM', 'Geografi & Transportasi', `Ibu kota dari Provinsi ${prov} adalah...`, [kota, d1, d2, d3], 0, `${kota} merupakan pusat pemerintahan dan ibu kota Provinsi ${prov}.`);
+        } else {
+          addQ('IPS', 'Letak & Kenampakan Alam', `Provinsi ${prov} memiliki pusat ibu kota pemerintahan di kota...`, [kota, d2, d3, d1], 0, `Secara administratif, ibu kota Provinsi ${prov} terletak di ${kota}.`);
+        }
+      });
+
+      const pasalUUD = [
+        ['Pasal 1 Ayat (3)', 'Negara Indonesia adalah negara hukum', 'Negara Indonesia adalah negara serikat', 'Kedaulatan berada di tangan Presiden', 'Bahasa negara ialah bahasa daerah'],
+        ['Pasal 27 Ayat (1)', 'Segala warga negara bersamaan kedudukannya di dalam hukum dan pemerintahan', 'Setiap warga negara wajib mengikuti wajib militer', 'Presiden memegang kekuasaan membentuk undang-undang', 'Cabang-cabang produksi dikuasai oleh swasta'],
+        ['Pasal 28E Ayat (1)', 'Setiap orang bebas memeluk agama dan beribadat menurut agamanya', 'Setiap warga negara berhak mendapat gelar kebangsawanan', 'Pemilihan umum dilaksanakan setiap sepuluh tahun', 'Lambang negara ialah Garuda Pancasila'],
+        ['Pasal 29 Ayat (2)', 'Negara menjamin kemerdekaan tiap-tiap penduduk untuk memeluk agamanya masing-masing', 'Negara mewajibkan satu budaya seragam', 'Bendera negara ialah Sang Merah Putih', 'Lagu kebangsaan ialah Indonesia Raya'],
+        ['Pasal 31 Ayat (1)', 'Setiap warga negara berhak mendapat pendidikan', 'Setiap warga negara berhak memiliki senjata', 'Bumi dan air dikuasai oleh investor asing', 'Dewan Perwakilan Rakyat dipilih oleh Presiden'],
+        ['Pasal 33 Ayat (1)', 'Perekonomian disusun sebagai usaha bersama berdasar atas asas kekeluargaan', 'Perekonomian disusun berdasarkan persaingan bebas mutlak', 'Fakir miskin dikelola oleh perusahaan swasta', 'Pajak ditetapkan tanpa undang-undang'],
+        ['Pasal 34 Ayat (1)', 'Fakir miskin dan anak-anak yang terlantar dipelihara oleh negara', 'Negara membebaskan seluruh pungutan pajak', 'Setiap daerah berhak mencetak mata uang sendiri', 'Presiden berhak membubarkan DPR sewaktu-waktu'],
+        ['Pasal 35', 'Bendera Negara Indonesia ialah Sang Merah Putih', 'Bahasa Negara ialah Bahasa Indonesia', 'Lagu Kebangsaan ialah Indonesia Raya', 'Lambang Negara ialah Garuda Pancasila'],
+        ['Pasal 36A', 'Lambang Negara ialah Garuda Pancasila dengan semboyan Bhinneka Tunggal Ika', 'Bendera Negara ialah Sang Merah Putih', 'Bahasa Negara ialah Bahasa Indonesia', 'Lagu Kebangsaan ialah Indonesia Raya'],
+        ['Pasal 36B', 'Lagu Kebangsaan ialah Indonesia Raya', 'Lambang Negara ialah Garuda Pancasila', 'Bendera Negara ialah Sang Merah Putih', 'Bahasa Negara ialah Bahasa Indonesia']
+      ];
+
+      pasalUUD.forEach(p => {
+        addQ('TWK', 'Empat Konsensus', `Ketentuan pokok yang diatur dalam ${p[0]} UUD NRI Tahun 1945 adalah...`, [p[1], p[2], p[3], p[4]], 0, `${p[0]} UUD NRI Tahun 1945 menegaskan bahwa: "${p[1]}".`);
+      });
+
+      const nabi25 = [
+        ['Nabi Adam AS', 'manusia pertama yang diciptakan Allah SWT dan diturunkan ke bumi'],
+        ['Nabi Idris AS', 'nabi yang dikenal cerdas, pandai menulis dengan pena, dan menjahit pakaian'],
+        ['Nabi Nuh AS', 'nabi Ulul Azmi yang membuat bahtera besar untuk menyelamatkan kaum beriman dari banjir bah'],
+        ['Nabi Hud AS', 'nabi yang diutus kepada kaum ’Ad yang sombong dengan bangunan tinggi mereka'],
+        ['Nabi Saleh AS', 'nabi yang diutus kepada kaum Tsamud dengan mukjizat unta betina dari batu besar'],
+        ['Nabi Ibrahim AS', 'nabi bergelar Khalilullah yang tidak terbakar api Raja Namrud dan membangun Ka’bah bersama putranya'],
+        ['Nabi Luth AS', 'nabi yang diutus kepada penduduk negeri Sodom agar meninggalkan perbuatan menyimpang'],
+        ['Nabi Ismail AS', 'putra Nabi Ibrahim AS yang sabar saat diuji perintah kurban dan menjadi leluhur bangsa Arab'],
+        ['Nabi Ishaq AS', 'putra Nabi Ibrahim AS dari Siti Sarah yang menjadi ayah dari Nabi Ya’qub AS'],
+        ['Nabi Ya’qub AS', 'nabi yang bergelar Israil dan memiliki dua belas putra termasuk Nabi Yusuf AS'],
+        ['Nabi Yusuf AS', 'nabi yang dikaruniai kemampuan menakwilkan mimpi dan menjadi bendaharawan Mesir'],
+        ['Nabi Ayyub AS', 'nabi teladan kesabaran tertinggi ketika diuji kehilangan harta, anak, dan sakit bertahun-tahun'],
+        ['Nabi Syu’aib AS', 'nabi yang diutus kepada penduduk Madyan agar jujur dalam menimbang dan menakar dagangan'],
+        ['Nabi Musa AS', 'nabi Ulul Azmi yang menerima Kitab Taurat dan mukjizat tongkat membelah Laut Merah'],
+        ['Nabi Harun AS', 'saudara kandung Nabi Musa AS yang fasih berbicara dan mendampingi dakwah menghadapi Firaun'],
+        ['Nabi Zulkifli AS', 'nabi yang terkenal sangat sabar, teguh memegang janji, dan adil saat memimpin'],
+        ['Nabi Daud AS', 'nabi yang menerima Kitab Zabur, bersuara sangat merdu, dan dapat melunakkan besi'],
+        ['Nabi Sulaiman AS', 'nabi yang dikaruniai kerajaan megah, memahami bahasa hewan, serta menundukkan angin'],
+        ['Nabi Ilyas AS', 'nabi yang diutus kepada kaum Bani Israil penyembah berhala Ba’al'],
+        ['Nabi Ilyasa AS', 'penerus dakwah Nabi Ilyas AS yang mengembalikan kaumnya ke jalan tauhid'],
+        ['Nabi Yunus AS', 'nabi yang pernah ditelan ikan paus besar dan berdoa di dalam kegelapan hingga diampuni Allah'],
+        ['Nabi Zakariya AS', 'nabi yang tekun berdoa hingga dikaruniai putra di usia senja bernama Nabi Yahya AS'],
+        ['Nabi Yahya AS', 'putra Nabi Zakariya AS yang dikenal sangat bertakwa, lembut hati, dan menegakkan kebenaran'],
+        ['Nabi Isa AS', 'nabi Ulul Azmi yang lahir tanpa ayah dari Siti Maryam dan menerima Kitab Injil'],
+        ['Nabi Muhammad SAW', 'nabi dan rasul terakhir (Khatamul Anbiya) yang menerima mukjizat terbesar Al-Qur’an']
+      ];
+
+      nabi25.forEach((n, idx) => {
+        const d1 = nabi25[(idx + 4) % nabi25.length][0];
+        const d2 = nabi25[(idx + 9) % nabi25.length][0];
+        const d3 = nabi25[(idx + 15) % nabi25.length][0];
+        addQ('PAI', '25 Nabi dan Rasul', `Siapakah Rasul Allah yang dikenal dalam sejarah sebagai ${n[1]}?`, [n[0], d1, d2, d3], 0, `${n[0]} adalah ${n[1]}.`);
+      });
+
+      const asmaulHusna = [
+        ['Ar-Rahman', 'Yang Maha Pengasih'], ['Ar-Rahim', 'Yang Maha Penyayang'], ['Al-Malik', 'Yang Maha Merajai'],
+        ['Al-Quddus', 'Yang Maha Suci'], ['As-Salam', 'Yang Maha Memberi Kesejahteraan'], ['Al-Mu’min', 'Yang Maha Memberi Keamanan'],
+        ['Al-Muhaimin', 'Yang Maha Memelihara'], ['Al-Aziz', 'Yang Maha Perkasa'], ['Al-Jabbar', 'Yang Maha Kuasa'],
+        ['Al-Mutakabbir', 'Yang Maha Megah'], ['Al-Khaliq', 'Yang Maha Pencipta'], ['Al-Mushawwir', 'Yang Maha Membentuk Rupa'],
+        ['Al-Ghaffar', 'Yang Maha Pengampun'], ['Al-Qahhar', 'Yang Maha Menundukkan'], ['Al-Wahhab', 'Yang Maha Pemberi Karunia'],
+        ['Ar-Razzaq', 'Yang Maha Pemberi Rezeki'], ['Al-Fattah', 'Yang Maha Pembuka Rahmat'], ['Al-’Alim', 'Yang Maha Mengetahui'],
+        ['As-Sami’', 'Yang Maha Mendengar'], ['Al-Bashir', 'Yang Maha Melihat'], ['Al-’Adl', 'Yang Maha Adil'],
+        ['Al-Latif', 'Yang Maha Lembut'], ['Al-Halim', 'Yang Maha Penyantun'], ['Al-’Azhim', 'Yang Maha Agung'],
+        ['Al-Karim', 'Yang Maha Pemurah'], ['Al-Mujib', 'Yang Maha Mengabulkan'], ['Al-Hakim', 'Yang Maha Bijaksana'],
+        ['Al-Wadud', 'Yang Maha Mengasihi'], ['Al-Haqq', 'Yang Maha Benar'], ['Al-Qawiyy', 'Yang Maha Kuat'],
+        ['Al-Waliyy', 'Yang Maha Melindungi'], ['Al-Hamid', 'Yang Maha Terpuji'], ['Al-Muhyi', 'Yang Maha Menghidupkan'],
+        ['Al-Mumit', 'Yang Maha Mematikan'], ['Al-Hayyu', 'Yang Maha Hidup'], ['Al-Qayyum', 'Yang Maha Mandiri'],
+        ['Al-Ahad', 'Yang Maha Esa'], ['Ash-Shamad', 'Yang Maha Dibutuhkan'], ['Al-Qadir', 'Yang Maha Menentukan'],
+        ['Al-Awwal', 'Yang Maha Awal'], ['Al-Akhir', 'Yang Maha Akhir']
+      ];
+
+      asmaulHusna.forEach((ah, i) => {
+        const d1 = asmaulHusna[(i + 7) % asmaulHusna.length][1];
+        const d2 = asmaulHusna[(i + 17) % asmaulHusna.length][1];
+        const d3 = asmaulHusna[(i + 29) % asmaulHusna.length][1];
+        addQ('PAI', 'Akidah & Rukun', `Arti dari Asmaul Husna "${ah[0]}" adalah...`, [ah[1], d1, d2, d3], 0, `${ah[0]} berarti Allah ${ah[1]}.`);
+      });
+
+      return bank;
+    })();
+
+    const USED_HISTORY_KEY = 'ccw_used_question_ids_v1';
+    const USED_TEXT_KEY = 'ccw_used_question_texts_v1';
+
+    function loadUsedQuestionIds() {
+      try {
+        const raw = localStorage.getItem(USED_HISTORY_KEY);
+        return raw ? new Set(JSON.parse(raw)) : new Set();
+      } catch (e) {
+        return new Set();
+      }
+    }
+    function saveUsedQuestionIds(setObj) {
+      try {
+        localStorage.setItem(USED_HISTORY_KEY, JSON.stringify(Array.from(setObj)));
+      } catch (e) {}
+    }
+
+    function loadUsedQuestionTexts() {
+      try {
+        const raw = localStorage.getItem(USED_TEXT_KEY);
+        return raw ? JSON.parse(raw) : [];
+      } catch (e) {
+        return [];
+      }
+    }
+    function saveUsedQuestionTexts(arr) {
+      try {
+        localStorage.setItem(USED_TEXT_KEY, JSON.stringify(arr.slice(-120)));
+      } catch (e) {}
+    }
+
+    function shuffleQuestionOptions(optsObj, correctKey) {
+      const entries = ['A', 'B', 'C', 'D'].map(k => ({
+        text: optsObj[k],
+        isCorrect: k === correctKey
+      }));
+      for (let i = entries.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [entries[i], entries[j]] = [entries[j], entries[i]];
+      }
+      const keys = ['A', 'B', 'C', 'D'];
+      const newOpsi = {};
+      let newJawaban = 'A';
+      entries.forEach((item, idx) => {
+        newOpsi[keys[idx]] = item.text;
+        if (item.isCorrect) newJawaban = keys[idx];
+      });
+      return { opsi: newOpsi, jawaban: newJawaban };
+    }
+
+    const TOPIC_GUIDELINES = {
+      TWK: 'Tes Wawasan Kebangsaan (TWK) untuk latihan CPNS tingkat dasar-menengah yang menekankan penalaran situasi/kasus dan konsep dasar: Nasionalisme (persatuan, kepentingan nasional, sikap kebangsaan), Integritas (kejujuran, konsistensi, tanggung jawab, anti-penyimpangan, etika publik), Bela Negara (kesadaran berbangsa/bernegara, pengamalan nilai dasar bela negara dalam kehidupan sehari-hari/profesi), Empat Konsensus Kebangsaan (Pancasila: sejarah perumusan, nilai tiap sila, dan penerapan kontekstual; UUD 1945: pembukaan, hak-kewajiban warga negara, pasal pokok, dan sistem ketatanegaraan dasar; NKRI: prinsip negara kesatuan, wawasan nusantara, dan keutuhan wilayah; Bhinneka Tunggal Ika: keberagaman, toleransi, dan harmoni sosial), serta Bahasa Indonesia (kaidah ejaan, kata baku, kalimat efektif, makna istilah, dan pemahaman teks).',
+      UMUM: 'Pengetahuan Umum tingkat siswa SD: Simbol negara (Garuda Pancasila, bendera, lagu kebangsaan & lagu wajib) dan hari besar nasional, sejarah perjuangan & pahlawan nasional, geografi Indonesia (ibu kota provinsi, pulau, gunung, sungai, danau, bentang alam, serta bandara, pelabuhan, stasiun & sarana transportasi pendukung) dan pengenalan benua/samudra dasar, budaya Nusantara (suku, bahasa daerah, rumah adat, pakaian adat, tarian, alat musik, tradisi, kuliner & permainan daerah), lembaga negara/pemerintahan dasar & ASEAN, olahraga & seni dasar, perkembangan teknologi/transportasi/komunikasi sederhana, serta sains dasar (makhluk hidup, energi, gaya, benda, cuaca, tata surya) dan pelestarian lingkungan.',
+      IPS: 'Cerdas Cermat IPS tingkat siswa SD: Letak geografis & astronomis Indonesia, kenampakan alam daratan dan perairan, keragaman flora-fauna, sumber daya alam & pelestarian lingkungan (serta pengenalan bencana alam), keragaman budaya Nusantara (suku, bahasa, adat, seni, tradisi) dan sikap toleransi, interaksi sosial & kerja sama (lokal, ASEAN, dan antarnegara secara dasar), kegiatan ekonomi (produksi, distribusi, konsumsi, jenis usaha masyarakat, ekonomi kreatif, serta perkembangan uang/transportasi), dan sejarah Indonesia (kerajaan Nusantara, masa perjuangan & tokoh pahlawan, proklamasi, hingga upaya mempertahankan kemerdekaan).',
+      PAI: 'Cerdas Cermat Pendidikan Agama Islam (PAI) tingkat siswa SD: Hukum tajwid dasar, surah pendek pilihan & hadis pendek tentang sikap sehari-hari, Asmaul Husna dan keteladanannya, Rukun Iman & Rukun Islam, tata cara bersuci (thaharah: wudu, tayamum, istinja), ketentuan salat fardu & salat sunah, puasa Ramadan, zakat & sedekah, akhlak terpuji serta menghindari akhlak tercela, kisah Khulafaur Rasyidin, sifat wajib dan mustahil Allah, sifat wajib dan mustahil Rasul, dan kisah keteladanan 25 Nabi & Rasul.',
+      CAMPURAN: 'Campuran seimbang dari TWK persiapan CPNS (penalaran kasus & konsep dasar) serta Pengetahuan Umum, IPS, dan PAI tingkat siswa SD sesuai seluruh ruang lingkup materi.'
+    };
+
+    async function fetchWithRetry(url, options, retries = 2) {
+      let delay = 700;
+      for (let attempt = 0; attempt <= retries; attempt++) {
+        try {
+          const res = await fetch(url, options);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return await res.json();
+        } catch (err) {
+          if (attempt === retries) throw err;
+          await new Promise(r => setTimeout(r, delay));
+          delay *= 2;
+        }
+      }
+    }
+
+    async function generateAIQuestions(category, count) {
+      const apiKey = "";
+      const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+      const recentQuestions = loadUsedQuestionTexts().slice(-20);
+      const allGenerated = [];
+      const seenInSession = new Set(recentQuestions.map(t => t.toLowerCase().trim()));
+
+      state.loadingMessage = 'AI sedang menyusun paket soal unik...';
+      render();
+
+      const avoidList = Array.from(seenInSession).slice(-15).join(' | ');
+      const prompt = `Buat ${count} soal pilihan ganda (4 opsi: A, B, C, D) yang UNIK, bervariasi, jelas, dan TIDAK terlalu sulit untuk kategori: ${CATEGORIES[category]}.
+Target tingkat kesulitan: ${TOPIC_GUIDELINES[category] || TOPIC_GUIDELINES.CAMPURAN}
+ATURAN:
+1. Soal singkat, padat, dan mencakup materi-materi dasar yang penting (hindari soal menjebak yang terlalu rumit).
+2. Buat 4 pilihan jawaban (A, B, C, D) yang masuk akal dan bervariasi, tidak berulang antar soal, dan hindari soal berikut: [${avoidList || 'belum ada'}].
+3. Acak variasi kunci jawaban (A, B, C, atau D).
+4. Tulis pembahasan maksimal 1 kalimat singkat.`;
+
+      const payload = {
+        contents: [{ parts: [{ text: prompt }] }],
+        systemInstruction: {
+          parts: [{ text: 'Anda adalah guru pembina cerdas cermat SD dan tutor persiapan CPNS yang menyusun soal pilihan ganda dasar-menengah secara cepat, ringkas, dan akurat.' }]
+        },
+        generationConfig: {
+          temperature: 0.85,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                topik: { type: 'STRING' },
+                pertanyaan: { type: 'STRING' },
+                opsiA: { type: 'STRING' },
+                opsiB: { type: 'STRING' },
+                opsiC: { type: 'STRING' },
+                opsiD: { type: 'STRING' },
+                jawaban: { type: 'STRING' },
+                pembahasan: { type: 'STRING' }
+              },
+              required: ['topik', 'pertanyaan', 'opsiA', 'opsiB', 'opsiC', 'opsiD', 'jawaban', 'pembahasan']
+            }
+          }
+        }
+      };
+
+      const result = await fetchWithRetry(apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+
+      const rawText = result?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!rawText) throw new Error('Respons AI kosong');
+      const parsed = JSON.parse(rawText);
+
+      parsed.forEach((item) => {
+        const cleanQ = String(item.pertanyaan || '').trim();
+        const normKey = cleanQ.toLowerCase();
+        if (!cleanQ || seenInSession.has(normKey)) return;
+        seenInSession.add(normKey);
+
+        const validKey = ['A', 'B', 'C', 'D'].includes(String(item.jawaban).toUpperCase())
+          ? String(item.jawaban).toUpperCase()
+          : 'A';
+
+        const shuffled = shuffleQuestionOptions(
+          {
+            A: String(item.opsiA || ''),
+            B: String(item.opsiB || ''),
+            C: String(item.opsiC || ''),
+            D: String(item.opsiD || '')
+          },
+          validKey
+        );
+
+        allGenerated.push({
+          id: `AI_${category}_${Date.now().toString(36).slice(-4)}_${allGenerated.length + 1}`,
+          kategori: category,
+          topik: String(item.topik || CATEGORIES[category]),
+          pertanyaan: cleanQ,
+          opsi: shuffled.opsi,
+          jawaban: shuffled.jawaban,
+          pembahasan: String(item.pembahasan || 'Jawaban sesuai kaidah materi.')
+        });
+      });
+
+      const updatedHistory = [...loadUsedQuestionTexts(), ...allGenerated.map(q => q.pertanyaan)];
+      saveUsedQuestionTexts(updatedHistory);
+      return allGenerated;
+    }
+
+    function drawQuestionsWithAntiRepeat(category, count) {
+      const pool = category === 'CAMPURAN'
+        ? QUESTION_BANK
+        : QUESTION_BANK.filter(q => q.kategori === category);
+
+      const used = loadUsedQuestionIds();
+      let available = pool.filter(q => !used.has(q.id));
+
+      // Jika seluruh soal pada kategori tersebut sudah pernah dipakai, reset riwayat untuk kategori ini
+      if (available.length < count) {
+        pool.forEach(q => used.delete(q.id));
+        available = [...pool];
+      }
+
+      // Acak Fisher-Yates
+      const copy = [...available];
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+      }
+
+      const selected = copy.slice(0, count);
+      selected.forEach(q => used.add(q.id));
+      saveUsedQuestionIds(used);
+      return selected;
+    }
+
+    // =========================================================================
+    // 3. STATE MANAGEMENT & SINKRONISASI ONLINE MULTIPLAYER
+    // =========================================================================
+    const TEAM_COLORS = [
+      { badge: 'bg-amber-500/20 text-amber-300 border-amber-400/40', ring: 'border-amber-400/70', dot: 'bg-amber-400' },
+      { badge: 'bg-sky-500/20 text-sky-300 border-sky-400/40', ring: 'border-sky-400/70', dot: 'bg-sky-400' },
+      { badge: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40', ring: 'border-emerald-400/70', dot: 'bg-emerald-400' },
+      { badge: 'bg-rose-500/20 text-rose-300 border-rose-400/40', ring: 'border-rose-400/70', dot: 'bg-rose-400' },
+      { badge: 'bg-purple-500/20 text-purple-300 border-purple-400/40', ring: 'border-purple-400/70', dot: 'bg-purple-400' },
+      { badge: 'bg-teal-500/20 text-teal-300 border-teal-400/40', ring: 'border-teal-400/70', dot: 'bg-teal-400' }
+    ];
+
+    const AI_LEVELS = {
+      EASY: { label: 'Mudah (70%)', accuracy: 0.70, minDelay: 2600, maxDelay: 5200, rebutChance: 0.45 },
+      MEDIUM: { label: 'Sedang (82%)', accuracy: 0.82, minDelay: 1700, maxDelay: 3600, rebutChance: 0.68 },
+      HARD: { label: 'Sulit (95%)', accuracy: 0.95, minDelay: 950, maxDelay: 2200, rebutChance: 0.88 }
+    };
+
+    function createDefaultTeams(mode = 'AI') {
+      const names = ['Tim Garuda', 'Tim Rajawali', 'Tim Elang', 'Tim Cendrawasih', 'Tim Merpati', 'Tim Nusantara'];
+      return names.map((name, i) => {
+        let slotType = 'EMPTY';
+        if (mode === 'AI') {
+          slotType = i === 0 ? 'PLAYER' : (i === 1 ? 'BOT' : 'EMPTY');
+        } else if (mode === 'LOCAL') {
+          slotType = i <= 1 ? 'PLAYER' : 'EMPTY';
+        } else if (mode === 'ONLINE') {
+          slotType = i === 0 ? 'PLAYER' : 'EMPTY';
+        }
+        return {
+          id: `T${i + 1}`,
+          name,
+          slotType, // 'PLAYER' | 'BOT' | 'EMPTY'
+          aiLevel: 'MEDIUM',
+          score: 0
+        };
+      });
+    }
+
+    const STORAGE_ROOM_PREFIX = 'ccw_room_state_';
+    const STORAGE_ACTION_PREFIX = 'ccw_room_action_';
+    const STORAGE_PING_PREFIX = 'ccw_room_ping_';
+
+    const state = {
+      screen: 'SETUP', // 'SETUP' | 'PLAY' | 'RESULT'
+      mode: 'AI', // 'AI' | 'LOCAL' | 'ONLINE'
+      onlineRole: 'HOST', // 'HOST' | 'GUEST'
+      onlineSubView: 'CHOOSE', // 'CHOOSE' | 'LOBBY'
+      roomCode: '',
+      joinCodeInput: '',
+      guestTeamNameInput: '',
+      claimedTeamId: 'T1',
+      hostPlays: true,
+
+      category: 'TWK',
+      questionsPerTeam: 10,
+      globalAiLevel: 'MEDIUM',
+      teams: createDefaultTeams('AI'),
+
+      // Runtime Match State
+      phase: 'IDLE', // 'REGU_MAIN' | 'REGU_REBUT_OPEN' | 'REGU_REBUT_ANS' | 'REBUTAN_BUZZ' | 'REBUTAN_ANS' | 'TIE_BREAKER_BUZZ' | 'TIE_BREAKER_ANS' | 'EVALUATION'
+      activeTeamOrder: [],
+      reguTeamCursor: 0,
+      reguQuestionCursor: 0,
+      reguPackages: {},
+      rebutanQuestions: [],
+      rebutanCursor: 0,
+      tieBreakerQuestions: [],
+      tieBreakerCursor: 0,
+      tieContenderIds: [],
+
+      currentQuestion: null,
+      currentTurnTeamId: null,
+      originalOwnerTeamId: null,
+      rebuttedTeamIds: [],
+      selectedOption: null,
+      lastEvaluation: null,
+
+      timerRemaining: 0,
+      timerMax: 50,
+      intervalId: null,
+      botTimeoutId: null,
+      botRebutTimeouts: [],
+      roomSyncPollId: null,
+      lastSyncedAt: 0,
+      toastMessage: '',
+      showHistoryModal: false,
+      isGeneratingQuestions: false,
+      loadingMessage: ''
+    };
+
+    const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('ccw_realtime_sync') : null;
+
+    function getActiveTeams() {
+      const limit = state.mode === 'ONLINE' ? 6 : 2;
+      return state.teams.slice(0, limit).filter(t => t.slotType !== 'EMPTY');
+    }
+
+    function getTeamById(id) {
+      return state.teams.find(t => t.id === id) || null;
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function generateRoomCode() {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let code = '';
+      for (let i = 0; i < 6; i++) {
+        code += chars[Math.floor(Math.random() * chars.length)];
+      }
+      return code;
+    }
+
+    function showToast(msg) {
+      state.toastMessage = msg;
+      render();
+      setTimeout(() => {
+        if (state.toastMessage === msg) {
+          state.toastMessage = '';
+          render();
+        }
+      }, 3200);
+    }
+
+    function copyTextFallback(text, successMsg) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        showToast(successMsg);
+      } catch (e) {
+        showToast('Gagal menyalin otomatis. Salin teks secara manual.');
+      }
+    }
+
+    function sendGuestAction(actionPayload) {
+      if (state.mode !== 'ONLINE' || state.onlineRole !== 'GUEST' || !state.roomCode) return;
+      const packet = {
+        ...actionPayload,
+        roomCode: state.roomCode,
+        actionId: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        timestamp: Date.now()
+      };
+      try {
+        localStorage.setItem(STORAGE_ACTION_PREFIX + state.roomCode, JSON.stringify(packet));
+      } catch (e) {}
+      if (bc) {
+        bc.postMessage({ type: 'GUEST_ACTION', payload: packet });
+      }
+    }
+
+    function requestRoomSyncFromHost(code) {
+      if (!code) return;
+      const ping = { roomCode: code, timestamp: Date.now() };
+      try {
+        localStorage.setItem(STORAGE_PING_PREFIX + code, JSON.stringify(ping));
+      } catch (e) {}
+      if (bc) {
+        bc.postMessage({ type: 'PING_SYNC', payload: ping });
+      }
+    }
+
+    let lastHandledActionId = '';
+    function handleGuestActionOnHost(packet) {
+      if (!packet || state.mode !== 'ONLINE' || state.onlineRole !== 'HOST') return;
+      if (packet.roomCode !== state.roomCode) return;
+      if (packet.actionId === lastHandledActionId) return;
+      lastHandledActionId = packet.actionId;
+
+      if (packet.kind === 'CLAIM_TEAM') {
+        let targetTeam = packet.teamId ? getTeamById(packet.teamId) : null;
+        if (!targetTeam || (targetTeam.slotType === 'BOT')) {
+          targetTeam = state.teams.find(t => t.slotType === 'EMPTY') || state.teams[1];
+        }
+        if (targetTeam) {
+          targetTeam.slotType = 'PLAYER';
+          if (packet.teamName) {
+            targetTeam.name = String(packet.teamName).trim().slice(0, 26) || targetTeam.name;
+          }
+          if (packet.guestSessionId) {
+            targetTeam.guestSessionId = packet.guestSessionId;
+          }
+        }
+        syncRoomSnapshot();
+        render();
+      } else if (packet.kind === 'RENAME_TEAM') {
+        const t = getTeamById(packet.teamId);
+        if (t && packet.teamName) {
+          t.name = String(packet.teamName).trim().slice(0, 26) || t.name;
+          syncRoomSnapshot();
+          render();
+        }
+      } else if (packet.kind === 'REBUT') {
+        triggerRebut(packet.teamId);
+      } else if (packet.kind === 'ANSWER') {
+        submitAnswer(packet.optionKey, packet.teamId);
+      } else if (packet.kind === 'NEXT_QUESTION') {
+        continueFromEvaluation(packet.teamId);
+      }
+    }
+
+    function syncRoomSnapshot() {
+      if (state.mode !== 'ONLINE' || !state.roomCode) return;
+      if (state.onlineRole !== 'HOST') return;
+      const snapshot = {
+        roomCode: state.roomCode,
+        category: state.category,
+        questionsPerTeam: state.questionsPerTeam,
+        hostPlays: state.hostPlays,
+        teams: state.teams,
+        screen: state.screen,
+        phase: state.phase,
+        activeTeamOrder: state.activeTeamOrder,
+        reguTeamCursor: state.reguTeamCursor,
+        reguQuestionCursor: state.reguQuestionCursor,
+        rebutanCursor: state.rebutanCursor,
+        rebutanTotal: state.rebutanQuestions.length,
+        tieBreakerCursor: state.tieBreakerCursor,
+        tieContenderIds: state.tieContenderIds,
+        currentQuestion: state.currentQuestion,
+        currentTurnTeamId: state.currentTurnTeamId,
+        originalOwnerTeamId: state.originalOwnerTeamId,
+        rebuttedTeamIds: state.rebuttedTeamIds,
+        selectedOption: state.selectedOption,
+        lastEvaluation: state.lastEvaluation,
+        timerRemaining: state.timerRemaining,
+        timerMax: state.timerMax,
+        mcText: MCCommentator.getText(),
+        updatedAt: Date.now()
+      };
+      try {
+        localStorage.setItem(STORAGE_ROOM_PREFIX + state.roomCode, JSON.stringify(snapshot));
+      } catch (e) {}
+      if (bc) {
+        bc.postMessage({ type: 'ROOM_SYNC', payload: snapshot });
+      }
+    }
+
+    function applyIncomingRoomSnapshot(snap) {
+      if (!snap || snap.roomCode !== state.roomCode) return;
+      if (state.onlineRole === 'HOST') return;
+      if (snap.updatedAt && snap.updatedAt <= state.lastSyncedAt) return;
+      state.lastSyncedAt = snap.updatedAt || Date.now();
+
+      const prevScreen = state.screen;
+      const prevPhase = state.phase;
+      state.category = snap.category;
+      state.questionsPerTeam = snap.questionsPerTeam;
+      state.hostPlays = snap.hostPlays;
+      state.teams = snap.teams;
+      if (state.mode === 'ONLINE' && state.onlineRole === 'GUEST' && state.guestSessionId) {
+        const matched = state.teams.find(t => t.guestSessionId === state.guestSessionId);
+        if (matched) state.claimedTeamId = matched.id;
+      }
+      state.screen = snap.screen;
+      state.phase = snap.phase;
+      state.activeTeamOrder = snap.activeTeamOrder || [];
+      state.reguTeamCursor = snap.reguTeamCursor || 0;
+      state.reguQuestionCursor = snap.reguQuestionCursor || 0;
+      state.rebutanCursor = snap.rebutanCursor || 0;
+      if (typeof snap.rebutanTotal === 'number' && state.rebutanQuestions.length !== snap.rebutanTotal) {
+        state.rebutanQuestions = new Array(snap.rebutanTotal).fill(null);
+      }
+      state.tieBreakerCursor = snap.tieBreakerCursor || 0;
+      state.tieContenderIds = snap.tieContenderIds || [];
+      state.currentQuestion = snap.currentQuestion;
+      state.currentTurnTeamId = snap.currentTurnTeamId;
+      state.originalOwnerTeamId = snap.originalOwnerTeamId;
+      state.rebuttedTeamIds = snap.rebuttedTeamIds || [];
+      state.selectedOption = snap.selectedOption;
+      state.lastEvaluation = snap.lastEvaluation;
+      state.timerRemaining = snap.timerRemaining;
+      state.timerMax = snap.timerMax;
+      if (snap.mcText) MCCommentator.setText(snap.mcText);
+
+      if (prevScreen === 'SETUP' && state.screen === 'PLAY') {
+        showToast('Pertandingan telah dimulai oleh Host!');
+      } else if (prevPhase !== state.phase && state.phase === 'REBUTAN_BUZZ') {
+        AudioFX.buzz();
+      }
+      render();
+    }
+
+    function ensureRoomSyncPolling() {
+      if (state.roomSyncPollId) {
+        clearInterval(state.roomSyncPollId);
+        state.roomSyncPollId = null;
+      }
+      if (state.mode !== 'ONLINE' || !state.roomCode) return;
+
+      state.roomSyncPollId = setInterval(() => {
+        if (state.mode !== 'ONLINE' || !state.roomCode) return;
+        if (state.onlineRole === 'GUEST') {
+          try {
+            const raw = localStorage.getItem(STORAGE_ROOM_PREFIX + state.roomCode);
+            if (raw) {
+              applyIncomingRoomSnapshot(JSON.parse(raw));
+            }
+          } catch (e) {}
+        } else if (state.onlineRole === 'HOST') {
+          try {
+            const rawAct = localStorage.getItem(STORAGE_ACTION_PREFIX + state.roomCode);
+            if (rawAct) handleGuestActionOnHost(JSON.parse(rawAct));
+          } catch (e) {}
+        }
+      }, 350);
+    }
+
+    // =========================================================================
+    // 4. GAME ENGINE: TIMER, BABAK REGU, LEMPARAN, REBUTAN, TIE-BREAKER & AI
+    // =========================================================================
+    function clearTimersOnly() {
+      if (state.intervalId) {
+        clearInterval(state.intervalId);
+        state.intervalId = null;
+      }
+    }
+
+    function clearBotTimers() {
+      if (state.botTimeoutId) {
+        clearTimeout(state.botTimeoutId);
+        state.botTimeoutId = null;
+      }
+      state.botRebutTimeouts.forEach(id => clearTimeout(id));
+      state.botRebutTimeouts = [];
+    }
+
+    function clearAllTimers() {
+      clearTimersOnly();
+      clearBotTimers();
+    }
+
+    function startCountdown(seconds, onExpire) {
+      clearTimersOnly();
+      state.timerMax = seconds;
+      state.timerRemaining = seconds;
+      syncRoomSnapshot();
+      render();
+
+      state.intervalId = setInterval(() => {
+        state.timerRemaining -= 1;
+        if (state.timerRemaining <= 0) {
+          state.timerRemaining = 0;
+          clearTimersOnly();
+          syncRoomSnapshot();
+          render();
+          onExpire();
+        } else {
+          syncRoomSnapshot();
+          render();
+        }
+      }, 1000);
+    }
+
+    function scheduleBotActionsIfNeeded() {
+      clearBotTimers();
+      if (state.mode === 'ONLINE' && state.onlineRole === 'GUEST') return;
+      if (!state.currentQuestion) return;
+
+      // 1. Giliran menjawab langsung oleh Tim Bot
+      if (['REGU_MAIN', 'REGU_REBUT_ANS', 'REBUTAN_ANS', 'TIE_BREAKER_ANS'].includes(state.phase)) {
+        const team = getTeamById(state.currentTurnTeamId);
+        if (team && team.slotType === 'BOT') {
+          const cfg = AI_LEVELS[team.aiLevel] || AI_LEVELS.MEDIUM;
+          const maxAllowed = state.phase === 'REGU_MAIN' ? 4200 : 2800;
+          const delay = Math.min(maxAllowed, Math.floor(cfg.minDelay + Math.random() * (cfg.maxDelay - cfg.minDelay)));
+          state.botTimeoutId = setTimeout(() => {
+            if (!state.currentQuestion || state.currentTurnTeamId !== team.id) return;
+            const isCorrect = Math.random() < cfg.accuracy;
+            const keys = ['A', 'B', 'C', 'D'];
+            let chosen = state.currentQuestion.jawaban;
+            if (!isCorrect) {
+              const wrongKeys = keys.filter(k => k !== state.currentQuestion.jawaban);
+              chosen = wrongKeys[Math.floor(Math.random() * wrongKeys.length)];
+            }
+            submitAnswer(chosen, team.id);
+          }, delay);
+        }
+      }
+
+      // 2. Peluang menekan tombol Rebut oleh Tim Bot
+      if (['REGU_REBUT_OPEN', 'REBUTAN_BUZZ', 'TIE_BREAKER_BUZZ'].includes(state.phase)) {
+        const eligibleBots = getActiveTeams().filter(t => {
+          if (t.slotType !== 'BOT') return false;
+          if (state.phase === 'REGU_REBUT_OPEN' && t.id === state.originalOwnerTeamId) return false;
+          if (state.phase === 'TIE_BREAKER_BUZZ' && !state.tieContenderIds.includes(t.id)) return false;
+          return true;
+        });
+
+        eligibleBots.forEach(bot => {
+          const cfg = AI_LEVELS[bot.aiLevel] || AI_LEVELS.MEDIUM;
+          if (Math.random() <= cfg.rebutChance) {
+            const buzzDelay = Math.floor(cfg.minDelay + Math.random() * 2200);
+            const tid = setTimeout(() => {
+              if (['REGU_REBUT_OPEN', 'REBUTAN_BUZZ', 'TIE_BREAKER_BUZZ'].includes(state.phase)) {
+                triggerRebut(bot.id);
+              }
+            }, buzzDelay);
+            state.botRebutTimeouts.push(tid);
+          }
+        });
+      }
+    }
+
+    async function startMatch() {
+      if (state.mode === 'ONLINE' && state.onlineRole === 'GUEST') return;
+      if (state.isGeneratingQuestions) return;
+      const activeTeams = getActiveTeams();
+      if (activeTeams.length < 2) {
+        showToast('Minimal harus ada 2 tim aktif untuk memulai pertandingan!');
+        return;
+      }
+
+      clearAllTimers();
+      state.isGeneratingQuestions = true;
+      state.loadingMessage = 'AI sedang menyusun paket soal baru yang unik & menantang...';
+      render();
+
+      const totalNeeded = (activeTeams.length * state.questionsPerTeam) + 15;
+      let drawn = [];
+      try {
+        drawn = await generateAIQuestions(state.category, totalNeeded);
+        if (drawn.length < totalNeeded) {
+          const fallbackExtra = drawQuestionsWithAntiRepeat(state.category, totalNeeded - drawn.length);
+          drawn = [...drawn, ...fallbackExtra];
+        }
+      } catch (err) {
+        drawn = drawQuestionsWithAntiRepeat(state.category, totalNeeded);
+        showToast('Menggunakan paket soal cadangan teracak.');
+      } finally {
+        state.isGeneratingQuestions = false;
+        state.loadingMessage = '';
+      }
+
+      state.teams.forEach(t => { t.score = 0; });
+      state.activeTeamOrder = activeTeams.map(t => t.id);
+      state.reguTeamCursor = 0;
+      state.reguQuestionCursor = 0;
+      state.reguPackages = {};
+
+      let cursor = 0;
+
+      state.activeTeamOrder.forEach(tid => {
+        state.reguPackages[tid] = drawn.slice(cursor, cursor + state.questionsPerTeam);
+        cursor += state.questionsPerTeam;
+      });
+
+      state.rebutanQuestions = drawn.slice(cursor, cursor + 10);
+      cursor += 10;
+      state.tieBreakerQuestions = drawn.slice(cursor, cursor + 5);
+
+      state.rebutanCursor = 0;
+      state.tieBreakerCursor = 0;
+      state.tieContenderIds = [];
+      state.screen = 'PLAY';
+
+      MCCommentator.announce('matchStart', { category: CATEGORIES[state.category] });
+      setupReguPackageIntro();
+      syncRoomSnapshot();
+    }
+
+    function setupReguPackageIntro() {
+      const teamId = state.activeTeamOrder[state.reguTeamCursor];
+      const team = getTeamById(teamId);
+      if (!team) {
+        startRebutanRound();
+        return;
+      }
+      state.reguQuestionCursor = 0;
+      MCCommentator.announce('reguPackageStart', {
+        team: team.name,
+        total: state.questionsPerTeam
+      });
+      setupReguQuestion();
+    }
+
+    function setupReguQuestion() {
+      const ownerId = state.activeTeamOrder[state.reguTeamCursor];
+      const pkg = state.reguPackages[ownerId] || [];
+      if (state.reguQuestionCursor >= pkg.length) {
+        state.reguTeamCursor += 1;
+        if (state.reguTeamCursor >= state.activeTeamOrder.length) {
+          startRebutanRound();
+        } else {
+          setupReguPackageIntro();
+        }
+        return;
+      }
+
+      const ownerTeam = getTeamById(ownerId);
+      state.phase = 'REGU_MAIN';
+      state.currentQuestion = pkg[state.reguQuestionCursor];
+      state.currentTurnTeamId = ownerId;
+      state.originalOwnerTeamId = ownerId;
+      state.rebuttedTeamIds = [];
+      state.selectedOption = null;
+      state.lastEvaluation = null;
+
+      if (state.reguQuestionCursor > 0) {
+        MCCommentator.announce('reguQuestion', {
+          num: state.reguQuestionCursor + 1,
+          team: ownerTeam ? ownerTeam.name : ownerId
+        });
+      }
+
+      startCountdown(50, () => {
+        // Waktu 50 detik habis pada tim utama -> lempar 10 detik
+        AudioFX.timeout();
+        openReguLemparan('Waktu habis!');
+      });
+      scheduleBotActionsIfNeeded();
+    }
+
+    function openReguLemparan(prefixReason) {
+      clearAllTimers();
+      state.phase = 'REGU_REBUT_OPEN';
+      state.currentTurnTeamId = null;
+      MCCommentator.announce(prefixReason === 'Waktu habis!' ? 'timeoutMain' : 'wrongMain');
+
+      startCountdown(10, () => {
+        // 10 detik tidak ada yang merebut -> hangus
+        AudioFX.timeout();
+        clearBotTimers();
+        state.phase = 'EVALUATION';
+        state.lastEvaluation = {
+          status: 'EXPIRED',
+          teamName: 'Tidak ada tim',
+          delta: 0,
+          headline: 'Soal Lemparan Hangus (0 Poin)'
+        };
+        MCCommentator.announce('lemparanExpired');
+        syncRoomSnapshot();
+        render();
+      });
+      scheduleBotActionsIfNeeded();
+    }
+
+    function startRebutanRound() {
+      clearAllTimers();
+      state.rebutanCursor = 0;
+      MCCommentator.announce('rebutanStart');
+      setupRebutanQuestion();
+    }
+
+    function setupRebutanQuestion() {
+      if (state.rebutanCursor >= state.rebutanQuestions.length) {
+        evaluateEndOrTieBreaker();
+        return;
+      }
+      state.phase = 'REBUTAN_BUZZ';
+      state.currentQuestion = state.rebutanQuestions[state.rebutanCursor];
+      state.currentTurnTeamId = null;
+      state.originalOwnerTeamId = null;
+      state.selectedOption = null;
+      state.lastEvaluation = null;
+
+      startCountdown(50, () => {
+        AudioFX.timeout();
+        clearBotTimers();
+        state.phase = 'EVALUATION';
+        state.lastEvaluation = {
+          status: 'EXPIRED',
+          teamName: 'Tidak ada tim',
+          delta: 0,
+          headline: 'Waktu Rebutan 50 Detik Habis (0 Poin)'
+        };
+        MCCommentator.announce('rebutanExpired');
+        syncRoomSnapshot();
+        render();
+      });
+      scheduleBotActionsIfNeeded();
+    }
+
+    function triggerRebut(teamId) {
+      if (state.mode === 'ONLINE' && state.onlineRole === 'GUEST') {
+        sendGuestAction({ kind: 'REBUT', teamId });
+        return;
+      }
+      const team = getTeamById(teamId);
+      if (!team || team.slotType === 'EMPTY') return;
+
+      if (state.phase === 'REGU_REBUT_OPEN') {
+        if (team.id === state.originalOwnerTeamId) return;
+        AudioFX.buzz();
+        clearAllTimers();
+        state.phase = 'REGU_REBUT_ANS';
+        state.currentTurnTeamId = team.id;
+        MCCommentator.announce('rebutLemparanWin', { team: team.name });
+        startCountdown(5, () => {
+          submitAnswer(null, team.id, true);
+        });
+        scheduleBotActionsIfNeeded();
+      } else if (state.phase === 'REBUTAN_BUZZ') {
+        AudioFX.buzz();
+        clearAllTimers();
+        state.phase = 'REBUTAN_ANS';
+        state.currentTurnTeamId = team.id;
+        MCCommentator.announce('rebutanWin', { team: team.name });
+        startCountdown(5, () => {
+          submitAnswer(null, team.id, true);
+        });
+        scheduleBotActionsIfNeeded();
+      } else if (state.phase === 'TIE_BREAKER_BUZZ') {
+        if (!state.tieContenderIds.includes(team.id)) return;
+        AudioFX.buzz();
+        clearAllTimers();
+        state.phase = 'TIE_BREAKER_ANS';
+        state.currentTurnTeamId = team.id;
+        MCCommentator.announce('rebutanWin', { team: team.name });
+        startCountdown(5, () => {
+          submitAnswer(null, team.id, true);
+        });
+        scheduleBotActionsIfNeeded();
+      }
+    }
+
+    function submitAnswer(optionKey, forcedTeamId = null, isTimeout = false) {
+      if (state.mode === 'ONLINE' && state.onlineRole === 'GUEST') {
+        const guestTeamId = forcedTeamId || state.claimedTeamId || state.currentTurnTeamId;
+        sendGuestAction({ kind: 'ANSWER', optionKey, teamId: guestTeamId });
+        return;
+      }
+      if (!state.currentQuestion) return;
+      const teamId = forcedTeamId || state.currentTurnTeamId;
+      const team = getTeamById(teamId);
+      if (!team) return;
+
+      const isCorrect = !isTimeout && optionKey === state.currentQuestion.jawaban;
+      state.selectedOption = optionKey;
+
+      if (state.phase === 'REGU_MAIN') {
+        clearAllTimers();
+        if (isCorrect) {
+          AudioFX.correct();
+          team.score += 100;
+          state.phase = 'EVALUATION';
+          state.lastEvaluation = {
+            status: 'CORRECT',
+            teamName: team.name,
+            delta: 100,
+            headline: `Jawaban Benar! +100 Poin untuk ${team.name}`
+          };
+          MCCommentator.announce('correctMain', { team: team.name });
+          syncRoomSnapshot();
+          render();
+        } else {
+          AudioFX.wrong();
+          openReguLemparan('Jawaban salah!');
+        }
+        return;
+      }
+
+      if (state.phase === 'REGU_REBUT_ANS') {
+        clearAllTimers();
+        state.phase = 'EVALUATION';
+        if (isCorrect) {
+          AudioFX.correct();
+          team.score += 50;
+          state.lastEvaluation = {
+            status: 'CORRECT',
+            teamName: team.name,
+            delta: 50,
+            headline: `Rebutan Lemparan Benar! +50 Poin untuk ${team.name}`
+          };
+          MCCommentator.announce('correctRebutLemparan', { team: team.name });
+        } else {
+          AudioFX.wrong();
+          team.score -= 50;
+          state.lastEvaluation = {
+            status: isTimeout ? 'TIMEOUT' : 'WRONG',
+            teamName: team.name,
+            delta: -50,
+            headline: `${isTimeout ? 'Waktu Habis' : 'Jawaban Salah'}! -50 Poin untuk ${team.name}`
+          };
+          MCCommentator.announce(isTimeout ? 'timeoutRebutLemparan' : 'wrongRebutLemparan', { team: team.name });
+        }
+        syncRoomSnapshot();
+        render();
+        return;
+      }
+
+      if (state.phase === 'REBUTAN_ANS' || state.phase === 'TIE_BREAKER_ANS') {
+        clearAllTimers();
+        state.phase = 'EVALUATION';
+        if (isCorrect) {
+          AudioFX.correct();
+          team.score += 100;
+          state.lastEvaluation = {
+            status: 'CORRECT',
+            teamName: team.name,
+            delta: 100,
+            headline: `Rebutan Benar! +100 Poin untuk ${team.name}`
+          };
+          MCCommentator.announce('correctRebutan', { team: team.name });
+        } else {
+          AudioFX.wrong();
+          team.score -= 100;
+          state.lastEvaluation = {
+            status: isTimeout ? 'TIMEOUT' : 'WRONG',
+            teamName: team.name,
+            delta: -100,
+            headline: `${isTimeout ? 'Waktu Habis' : 'Jawaban Salah'}! -100 Poin untuk ${team.name}`
+          };
+          MCCommentator.announce(isTimeout ? 'timeoutRebutan' : 'wrongRebutan', { team: team.name });
+        }
+        syncRoomSnapshot();
+        render();
+      }
+    }
+
+    function continueFromEvaluation(requesterTeamId = null) {
+      if (state.mode === 'ONLINE' && state.onlineRole === 'GUEST') {
+        sendGuestAction({ kind: 'NEXT_QUESTION', teamId: state.claimedTeamId });
+        return;
+      }
+
+      const isRebutanOrTie = state.tieContenderIds.length > 0 || state.rebutanCursor > 0 || state.reguTeamCursor >= state.activeTeamOrder.length;
+      if (requesterTeamId) {
+        if (!isRebutanOrTie && requesterTeamId !== state.originalOwnerTeamId) {
+          return;
+        }
+      }
+
+      if (state.tieContenderIds.length > 0) {
+        state.tieBreakerCursor += 1;
+        evaluateEndOrTieBreaker();
+        return;
+      }
+
+      if (state.rebutanCursor > 0 || state.reguTeamCursor >= state.activeTeamOrder.length) {
+        state.rebutanCursor += 1;
+        setupRebutanQuestion();
+      } else {
+        state.reguQuestionCursor += 1;
+        setupReguQuestion();
+      }
+    }
+
+    function evaluateEndOrTieBreaker() {
+      const sorted = [...getActiveTeams()].sort((a, b) => b.score - a.score);
+      const topScore = sorted[0].score;
+      const tiedTop = sorted.filter(t => t.score === topScore);
+
+      if (tiedTop.length > 1 && state.tieBreakerCursor < state.tieBreakerQuestions.length) {
+        state.tieContenderIds = tiedTop.map(t => t.id);
+        state.phase = 'TIE_BREAKER_BUZZ';
+        state.currentQuestion = state.tieBreakerQuestions[state.tieBreakerCursor];
+        state.currentTurnTeamId = null;
+        state.selectedOption = null;
+        state.lastEvaluation = null;
+        MCCommentator.announce('tieBreakerStart');
+
+        startCountdown(50, () => {
+          state.tieBreakerCursor += 1;
+          evaluateEndOrTieBreaker();
+        });
+        scheduleBotActionsIfNeeded();
+        return;
+      }
+
+      clearAllTimers();
+      state.screen = 'RESULT';
+      state.phase = 'FINISHED';
+      AudioFX.fanfare();
+      MCCommentator.announce('matchEnd', {
+        winner: sorted[0].name,
+        score: sorted[0].score
+      });
+      syncRoomSnapshot();
+      render();
+    }
+
+    function resetToLobby() {
+      clearAllTimers();
+      state.screen = 'SETUP';
+      state.phase = 'IDLE';
+      state.tieContenderIds = [];
+      state.currentQuestion = null;
+      state.lastEvaluation = null;
+      syncRoomSnapshot();
+      render();
+    }
+
+    // =========================================================================
+    // 5. KOMPONEN RENDERING UI
+    // =========================================================================
+    function renderHeader() {
+      return `
+        <header class="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/85 backdrop-blur-md">
+          <div class="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-400 to-orange-600 flex items-center justify-center text-slate-950 font-black text-lg shadow-lg">
+                CC
+              </div>
+              <div>
+                <h1 class="text-base sm:text-lg font-black tracking-tight text-white flex items-center gap-2">
+                  Cerdas Cermat Wawasan
+                  <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30">
+                    AI Smart Soal
+                  </span>
+                </h1>
+                <p class="text-xs text-slate-400">Kompetisi Regu &amp; Rebutan • Soal Otomatis Anti-Repeat</p>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <button onclick="window.__ccw.toggleVoice()" class="px-3 py-1.5 rounded-xl ${MCCommentator.isVoiceEnabled() ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40' : 'bg-slate-800 text-slate-400 border-slate-700'} text-xs font-semibold border">
+                ${MCCommentator.isVoiceEnabled() ? '🎙️ Suara MC: ON' : '🔇 Suara MC: OFF'}
+              </button>
+              <button onclick="window.__ccw.toggleSfx()" class="px-3 py-1.5 rounded-xl ${AudioFX.isEnabled() ? 'bg-sky-500/20 text-sky-300 border-sky-400/40' : 'bg-slate-800 text-slate-400 border-slate-700'} text-xs font-semibold border">
+                ${AudioFX.isEnabled() ? '🔔 Efek: ON' : '🔕 Efek: OFF'}
+              </button>
+            </div>
+          </div>
+        </header>
+      `;
+    }
+
+    function renderMcBar() {
+      return `
+        <div class="glass-card rounded-2xl p-3.5 sm:p-4 border-l-4 border-amber-400 flex items-start gap-3">
+          <div class="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-amber-300 shrink-0 font-bold">
+            🎤
+          </div>
+          <div class="flex-1 min-w-0">
+            <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">Komentator / MC Pertandingan</div>
+            <p class="text-xs sm:text-sm text-slate-100 leading-relaxed mt-0.5">${escapeHtml(MCCommentator.getText())}</p>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderOnlinePanel() {
+      if (state.onlineRole === 'HOST' && state.onlineSubView === 'CHOOSE') {
+        return '';
+      }
+
+      if (state.onlineRole === 'GUEST' && state.onlineSubView === 'CHOOSE') {
+        return `
+          <div class="glass-card rounded-2xl p-5 space-y-4 border border-sky-500/40">
+            <div class="flex items-center justify-between">
+              <h3 class="text-base font-black text-white">🔗 Gabung Room Online</h3>
+              <span class="text-xs px-2.5 py-1 rounded-lg bg-sky-500/20 text-sky-300 font-bold">Peserta / Tim Tamu</span>
+            </div>
+            <p class="text-xs text-slate-300 leading-relaxed">
+              Masukkan <strong>Nama Tim</strong> Anda dan <strong>6 karakter kode room</strong> dari Host agar tim Anda langsung tampil di daftar peserta Host.
+            </p>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 max-w-2xl">
+              <input
+                type="text"
+                maxlength="26"
+                value="${escapeHtml(state.guestTeamNameInput)}"
+                oninput="window.__ccw.setGuestTeamNameInput(this.value)"
+                placeholder="Nama Tim Anda (misal: Tim Rajawali)"
+                class="sm:col-span-1 px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-white font-bold text-sm focus:outline-none focus:border-sky-400"
+              />
+              <input
+                type="text"
+                maxlength="6"
+                value="${escapeHtml(state.joinCodeInput)}"
+                oninput="window.__ccw.setJoinCodeInput(this.value)"
+                placeholder="KODE 6 HURUF"
+                class="sm:col-span-1 px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono font-black uppercase tracking-widest text-base focus:outline-none focus:border-sky-400"
+              />
+              <button onclick="window.__ccw.joinOnlineRoom()" class="btn-3d sm:col-span-1 px-6 py-3 rounded-xl bg-gradient-to-r from-sky-500 to-blue-600 text-white font-black text-sm">
+                🚀 Gabung Sekarang
+              </button>
+            </div>
+          </div>
+        `;
+      }
+
+      if (state.onlineSubView === 'CHOOSE') {
+        return `
+          <div class="glass-card rounded-2xl p-5 space-y-4">
+            <div class="flex items-center justify-between">
+              <h3 class="text-base font-black text-white">🌐 Mode Online Multiplayer (Hingga 6 Tim Aktif)</h3>
+              <span class="text-xs px-2.5 py-1 rounded-lg bg-sky-500/20 text-sky-300 font-bold">Realtime Sync / Room Lobby</span>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div class="p-4 rounded-2xl bg-slate-900/90 border border-slate-700/80 space-y-3">
+                <div class="text-sm font-extrabold text-amber-300">👑 Pembuat Room (Host)</div>
+                <p class="text-xs text-slate-400">Buat kode room 6 karakter, undang hingga 6 tim dari perangkat berbeda, dan tambahkan AI bila diperlukan.</p>
+                <button onclick="window.__ccw.createOnlineRoom()" class="btn-3d w-full py-3 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-black text-sm">
+                  + Buat Room Baru
+                </button>
+              </div>
+              <div class="p-4 rounded-2xl bg-slate-900/90 border border-slate-700/80 space-y-3">
+                <div class="text-sm font-extrabold text-sky-300">🎮 Bergabung dengan Room</div>
+                <p class="text-xs text-slate-400">Masukkan 6 karakter kode room dari Host untuk masuk ke lobi dan memilih slot tim Anda.</p>
+                <div class="flex gap-2">
+                  <input
+                    type="text"
+                    maxlength="6"
+                    value="${escapeHtml(state.joinCodeInput)}"
+                    oninput="window.__ccw.setJoinCodeInput(this.value)"
+                    placeholder="KODE 6 HURUF"
+                    class="flex-1 px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono font-bold uppercase tracking-widest text-sm focus:outline-none focus:border-sky-400"
+                  />
+                  <button onclick="window.__ccw.joinOnlineRoom()" class="btn-3d px-4 py-2.5 rounded-xl bg-gradient-to-r from-sky-500 to-blue-600 text-white font-extrabold text-sm">
+                    Gabung
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${state.roomCode}`;
+      return `
+        <div class="glass-card rounded-2xl p-4 sm:p-5 border border-sky-500/40 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="text-xs font-bold text-sky-300 uppercase">Room Online Aktif (${state.onlineRole === 'HOST' ? 'Anda sebagai Host' : 'Terhubung sebagai Peserta'})</span>
+                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-[10px] font-bold text-emerald-300">
+                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span> Live Sync
+                </span>
+              </div>
+              <div class="flex flex-wrap items-center gap-2 mt-1.5">
+                <span class="px-3 py-1 rounded-xl bg-slate-950 border border-amber-400/50 font-mono text-lg sm:text-xl font-black tracking-widest text-amber-300">
+                  ${escapeHtml(state.roomCode)}
+                </span>
+                <button onclick="window.__ccw.copyRoomCode()" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white border border-slate-600">
+                  📋 Salin Kode
+                </button>
+                <button onclick="window.__ccw.copyInviteLink()" class="px-3 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-xs font-bold text-sky-200 border border-sky-400/40">
+                  🔗 Salin Tautan Undangan
+                </button>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+              ${state.onlineRole === 'HOST' && getActiveTeams().length < 6 ? `
+                <button onclick="window.__ccw.quickAddBot('EASY')" class="px-2.5 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-xs font-bold">+ AI 70%</button>
+                <button onclick="window.__ccw.quickAddBot('MEDIUM')" class="px-2.5 py-1.5 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-200 text-xs font-bold">+ AI 82%</button>
+                <button onclick="window.__ccw.quickAddBot('HARD')" class="px-2.5 py-1.5 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 text-xs font-bold">+ AI 95%</button>
+              ` : ''}
+              <button onclick="window.__ccw.leaveOnlineLobby()" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-300 border border-slate-700">
+                Keluar Room
+              </button>
+            </div>
+          </div>
+
+          <div class="text-[11px] text-slate-400 truncate">
+            Tautan undangan: <span class="text-slate-300 font-mono">${escapeHtml(inviteUrl)}</span>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderSetupView() {
+      const showTeamsGrid = state.mode !== 'ONLINE' || state.onlineSubView === 'LOBBY';
+      const isInOnlineLobby = state.mode === 'ONLINE' && state.onlineSubView === 'LOBBY';
+      const isGuest = state.mode === 'ONLINE' && state.onlineRole === 'GUEST';
+      const maxSlots = state.mode === 'ONLINE' ? 6 : 2;
+      const visibleTeams = state.mode === 'ONLINE'
+        ? state.teams.slice(0, maxSlots).filter(t => t.slotType !== 'EMPTY')
+        : state.teams.slice(0, maxSlots);
+
+      const isCreateRoomSelected = state.mode === 'ONLINE' && state.onlineRole === 'HOST';
+      const isJoinRoomSelected = state.mode === 'ONLINE' && state.onlineRole === 'GUEST';
+
+      return `
+        <main class="flex-1 max-w-6xl w-full mx-auto px-4 py-6 space-y-5">
+          ${renderMcBar()}
+
+          <!-- 1. Pilihan Mode Permainan (Disembunyikan saat sudah berada di dalam Lobi Room Online) -->
+          ${!isInOnlineLobby ? `
+            <section class="glass-card rounded-2xl p-5 space-y-4">
+              <h2 class="text-sm font-extrabold uppercase tracking-wider text-slate-300">1. Pilih Mode Permainan</h2>
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                ${[
+                  { id: 'AI', active: state.mode === 'AI', title: '🤖 Lawan Komputer / AI', desc: 'Duel 2 slot (Pemain vs AI) dengan 3 level: Mudah 70%, Sedang 82%, Sulit 95%.' },
+                  { id: 'LOCAL', active: state.mode === 'LOCAL', title: '👥 Lokal (1 vs 1)', desc: 'Duel 2 slot khusus pemain asli secara bergantian pada satu perangkat.' },
+                  { id: 'CREATE_ROOM', active: isCreateRoomSelected, title: '👑 Buat Room (Host)', desc: 'Buat kode room 6 karakter untuk bertanding hingga 6 tim aktif.' },
+                  { id: 'JOIN_ROOM', active: isJoinRoomSelected, title: '🔗 Gabung Room', desc: 'Masukkan kode room 6 karakter untuk bergabung ke pertandingan Host.' }
+                ].map(m => `
+                  <button
+                    onclick="window.__ccw.setMode('${m.id}')"
+                    class="p-4 rounded-2xl text-left border transition ${m.active ? 'bg-amber-500/15 border-amber-400 shadow-lg' : 'bg-slate-900/70 border-slate-800 hover:border-slate-700'}"
+                  >
+                    <div class="text-sm font-black text-white">${m.title}</div>
+                    <p class="text-xs text-slate-400 mt-1">${m.desc}</p>
+                  </button>
+                `).join('')}
+              </div>
+            </section>
+          ` : ''}
+
+          ${state.mode === 'ONLINE' ? renderOnlinePanel() : ''}
+
+          <!-- 2. Pengaturan Bidang, Jumlah Soal & AI (Khusus Host / Lokal / AI, disembunyikan pada mode Gabung Room) -->
+          ${!isGuest ? `
+            <section class="glass-card rounded-2xl p-5 space-y-5">
+              <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                <div class="space-y-2.5">
+                  <label class="block text-xs font-extrabold uppercase tracking-wider text-slate-300">2. Bidang / Kategori Lomba</label>
+                  <select
+                    onchange="window.__ccw.setCategory(this.value)"
+                    class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm font-bold text-white focus:outline-none focus:border-amber-400"
+                  >
+                    ${Object.entries(CATEGORIES).map(([k, v]) => `
+                      <option value="${k}" ${state.category === k ? 'selected' : ''}>${v}</option>
+                    `).join('')}
+                  </select>
+                  <p class="text-[11px] text-slate-400">Semua kategori dilengkapi bank soal pilihan ganda A–D dengan anti-repeat.</p>
+                </div>
+
+                <div class="space-y-2.5">
+                  <label class="block text-xs font-extrabold uppercase tracking-wider text-slate-300">3. Soal Babak Regu per Tim</label>
+                  <div class="grid grid-cols-3 gap-2">
+                    ${[10, 15, 20].map(cnt => `
+                      <button
+                        onclick="window.__ccw.setQuestionsPerTeam(${cnt})"
+                        class="py-2.5 rounded-xl text-sm font-black border ${state.questionsPerTeam === cnt ? 'bg-amber-400 text-slate-950 border-amber-300' : 'bg-slate-900 text-slate-300 border-slate-700'}"
+                      >
+                        ${cnt} Soal
+                      </button>
+                    `).join('')}
+                  </div>
+                  <p class="text-[11px] text-slate-400">Dilanjutkan 10 soal Babak Rebutan (50d rebut / 5d jawab).</p>
+                </div>
+
+                <div class="space-y-2.5">
+                  <label class="block text-xs font-extrabold uppercase tracking-wider text-slate-300">
+                    ${state.mode === 'ONLINE' && state.onlineRole === 'HOST' ? '4. Level AI &amp; Peran Host' : '4. Level Komputer / AI'}
+                  </label>
+                  <div class="grid grid-cols-3 gap-1.5">
+                    ${Object.entries(AI_LEVELS).map(([lvlKey, cfg]) => `
+                      <button
+                        onclick="window.__ccw.setGlobalAiLevel('${lvlKey}')"
+                        class="py-2 px-1.5 rounded-xl text-[11px] font-extrabold border ${state.globalAiLevel === lvlKey ? 'bg-sky-500 text-slate-950 border-sky-300' : 'bg-slate-900 text-slate-300 border-slate-700'}"
+                      >
+                        ${cfg.label}
+                      </button>
+                    `).join('')}
+                  </div>
+                  ${state.mode === 'ONLINE' && state.onlineRole === 'HOST' ? `
+                    <div class="flex items-center justify-between pt-1">
+                      <span class="text-xs text-slate-300">Peran Pembuat Room:</span>
+                      <button
+                        onclick="window.__ccw.setHostPlays(${!state.hostPlays})"
+                        class="px-3 py-1 rounded-lg text-xs font-bold border ${state.hostPlays ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40' : 'bg-purple-500/20 text-purple-300 border-purple-400/40'}"
+                      >
+                        ${state.hostPlays ? '🎮 Ikut Bermain' : '👁️ Pengawas / Moderator'}
+                      </button>
+                    </div>
+                  ` : ''}
+                </div>
+              </div>
+
+              ${state.mode === 'ONLINE' && state.onlineRole === 'HOST' && state.onlineSubView === 'CHOOSE' ? `
+                <div class="pt-4 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                  <p class="text-xs text-slate-400">Setelah pengaturan di atas sesuai, buka lobi untuk mendapatkan 6 karakter kode room.</p>
+                  <button onclick="window.__ccw.createOnlineRoom()" class="btn-3d w-full sm:w-auto px-6 py-3 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-black text-sm shadow-lg">
+                    🔑 Buat Kode Room &amp; Buka Lobi
+                  </button>
+                </div>
+              ` : ''}
+            </section>
+          ` : `
+            <section class="glass-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 border border-slate-700/80">
+              <div class="text-xs font-bold text-slate-300">
+                Pengaturan Lomba (Diatur oleh Host)
+              </div>
+              <span class="text-[11px] px-2.5 py-1 rounded-lg bg-slate-800 text-slate-400 font-semibold">Hak Akses Host</span>
+            </section>
+          `}
+
+          <!-- 3. Susunan Slot Tim -->
+          ${showTeamsGrid ? `
+            <section class="glass-card rounded-2xl p-5 space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 class="text-sm font-extrabold uppercase tracking-wider text-slate-300">
+                    5. Susunan Tim Peserta (${getActiveTeams().length}/${maxSlots} Tim Aktif)
+                  </h2>
+                  <p class="text-xs text-slate-400">
+                    ${state.mode === 'AI' ? 'Mode AI menyediakan 2 slot (Pemain vs Komputer).' : state.mode === 'LOCAL' ? 'Mode Lokal menyediakan 2 slot khusus pemain asli.' : `Slot tim tampil otomatis saat peserta bergabung atau AI ditambahkan (sisa kuota: ${maxSlots - getActiveTeams().length} slot).`}
+                  </p>
+                </div>
+              </div>
+
+              ${visibleTeams.length === 0 ? `
+                <div class="p-6 rounded-2xl bg-slate-900/70 border border-dashed border-slate-700 text-center space-y-2">
+                  <div class="text-sm font-bold text-slate-200">Belum ada tim peserta di dalam room</div>
+                  <p class="text-xs text-slate-400">Bagikan Kode Room <strong>${escapeHtml(state.roomCode)}</strong> kepada peserta untuk bergabung, atau tambahkan AI jika kuota tersedia.</p>
+                </div>
+              ` : `
+                <div class="grid grid-cols-1 sm:grid-cols-2 ${state.mode === 'ONLINE' ? 'md:grid-cols-3 lg:grid-cols-6' : 'md:grid-cols-2'} gap-3">
+                  ${visibleTeams.map((t, idx) => {
+                    const color = TEAM_COLORS[idx % TEAM_COLORS.length];
+                    const isClaimed = state.mode === 'ONLINE' && state.claimedTeamId === t.id;
+                    const lockSlotType = state.mode === 'AI' || state.mode === 'LOCAL' || isGuest;
+                    return `
+                      <div class="p-3.5 rounded-2xl bg-slate-900/90 border ${t.slotType !== 'EMPTY' ? color.ring : 'border-slate-800'} space-y-2.5 flex flex-col justify-between">
+                        <div class="flex items-center justify-between gap-2">
+                          <span class="px-2.5 py-0.5 rounded-lg text-[11px] font-black border ${color.badge}">
+                            TIM #${idx + 1}
+                          </span>
+                          <div class="flex items-center gap-1.5">
+                            ${state.mode === 'ONLINE' && t.slotType === 'PLAYER' ? `
+                              <button
+                                onclick="window.__ccw.claimTeam('${t.id}')"
+                                class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${isClaimed ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}"
+                              >
+                                ${isClaimed ? '✓ Tim Anda' : 'Pilih'}
+                              </button>
+                            ` : ''}
+                            ${state.mode === 'ONLINE' && state.onlineRole === 'HOST' ? `
+                              <button
+                                onclick="window.__ccw.setTeamSlotType('${t.id}', 'EMPTY')"
+                                title="Keluarkan dari room"
+                                class="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-rose-500/20 text-rose-300 hover:bg-rose-500/30 border border-rose-400/30"
+                              >
+                                ✕
+                              </button>
+                            ` : ''}
+                          </div>
+                        </div>
+
+                        <input
+                          type="text"
+                          value="${escapeHtml(t.name)}"
+                          onchange="window.__ccw.renameTeam('${t.id}', this.value)"
+                          placeholder="Nama Tim..."
+                          class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs sm:text-sm font-bold text-white focus:outline-none focus:border-amber-400"
+                        />
+
+                        ${t.slotType === 'BOT' ? (
+                          state.mode === 'AI' ? `
+                            <div class="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-sky-500/40 text-xs font-bold text-sky-300">
+                              🤖 AI Level: ${AI_LEVELS[t.aiLevel].label}
+                            </div>
+                          ` : `
+                            <select
+                              ${isGuest ? 'disabled' : ''}
+                              onchange="window.__ccw.setTeamAiLevel('${t.id}', this.value)"
+                              class="w-full px-2 py-1.5 rounded-lg bg-slate-950 border border-sky-500/40 text-[11px] font-bold text-sky-300"
+                            >
+                              ${Object.entries(AI_LEVELS).map(([k, v]) => `
+                                <option value="${k}" ${t.aiLevel === k ? 'selected' : ''}>AI: ${v.label}</option>
+                              `).join('')}
+                            </select>
+                          `
+                        ) : `
+                          <div class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950/60 border border-slate-800 text-[11px] font-semibold text-slate-400">
+                            👤 Pemain Aktif
+                          </div>
+                        `}
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              `}
+
+              ${!isGuest ? `
+                <div class="pt-4 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                  <div class="text-xs text-slate-400">
+                    Minimal 2 tim aktif diperlukan untuk memulai pertandingan.
+                  </div>
+                  <button
+                    ${getActiveTeams().length < 2 || state.isGeneratingQuestions ? 'disabled' : ''}
+                    onclick="window.__ccw.startMatch()"
+                    class="btn-3d w-full sm:w-auto px-7 py-3.5 rounded-2xl bg-gradient-to-r from-emerald-400 to-teal-500 text-slate-950 font-black text-sm shadow-lg disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    ${state.isGeneratingQuestions ? '⏳ AI Sedang Membuat Soal...' : '🚀 Mulai Pertandingan'}
+                  </button>
+                </div>
+              ` : `
+                <div class="pt-3 border-t border-slate-800 text-xs text-sky-300 font-semibold">
+                  ⏳ Menunggu Host menekan tombol Mulai Pertandingan...
+                </div>
+              `}
+            </section>
+          ` : ''}
+        </main>
+      `;
+    }
+
+    function renderPlayView() {
+      const q = state.currentQuestion;
+      const activeTeams = getActiveTeams();
+      const sortedLeaderboard = [...activeTeams].sort((a, b) => b.score - a.score);
+      const turnTeam = getTeamById(state.currentTurnTeamId);
+      const ownerTeam = getTeamById(state.originalOwnerTeamId);
+      const isGuest = state.mode === 'ONLINE' && state.onlineRole === 'GUEST';
+      const isHostModeratorOnly = state.mode === 'ONLINE' && state.onlineRole === 'HOST' && !state.hostPlays;
+
+      let roundLabel = 'BABAK REGU';
+      let progressLabel = `Soal ${state.reguQuestionCursor + 1}/${state.questionsPerTeam} — ${ownerTeam ? ownerTeam.name : ''}`;
+      if (state.phase.startsWith('REBUTAN') || (state.phase === 'EVALUATION' && state.reguTeamCursor >= state.activeTeamOrder.length && state.tieContenderIds.length === 0)) {
+        roundLabel = 'BABAK REBUTAN';
+        progressLabel = `Rebutan ${Math.min(state.rebutanCursor + 1, 10)}/10`;
+      } else if (state.tieContenderIds.length > 0) {
+        roundLabel = 'TIE-BREAKER PENENTU';
+        progressLabel = `Soal Penentu #${state.tieBreakerCursor + 1}`;
+      }
+
+      const canBuzzPhase = ['REGU_REBUT_OPEN', 'REBUTAN_BUZZ', 'TIE_BREAKER_BUZZ'].includes(state.phase);
+      const canAnswerPhase = ['REGU_MAIN', 'REGU_REBUT_ANS', 'REBUTAN_ANS', 'TIE_BREAKER_ANS'].includes(state.phase);
+
+      // Tentukan tim mana saja yang dapat menekan tombol Rebut di layar saat ini
+      const buzzableTeams = activeTeams.filter(t => {
+        if (t.slotType !== 'PLAYER') return false;
+        if (state.phase === 'REGU_REBUT_OPEN' && t.id === state.originalOwnerTeamId) return false;
+        if (state.phase === 'TIE_BREAKER_BUZZ' && !state.tieContenderIds.includes(t.id)) return false;
+        if (state.mode === 'ONLINE') return t.id === state.claimedTeamId && !isHostModeratorOnly;
+        return true;
+      });
+
+      // Apakah pengguna lokal boleh mengklik opsi A-D saat ini
+      let canClickOptions = canAnswerPhase && turnTeam && turnTeam.slotType === 'PLAYER';
+      if (canClickOptions && state.mode === 'ONLINE') {
+        canClickOptions = !isHostModeratorOnly && turnTeam.id === state.claimedTeamId;
+      }
+
+      const timerPercent = state.timerMax > 0 ? Math.max(0, Math.min(100, (state.timerRemaining / state.timerMax) * 100)) : 0;
+
+      return `
+        <main class="flex-1 max-w-6xl w-full mx-auto px-4 py-5 space-y-4">
+          ${renderMcBar()}
+
+          <!-- HUD Atas -->
+          <div class="glass-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div class="space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="px-2.5 py-1 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-400/40 text-xs font-black">
+                  ${roundLabel}
+                </span>
+                <span class="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-200 text-xs font-bold">
+                  ${escapeHtml(progressLabel)}
+                </span>
+                <span class="px-2.5 py-1 rounded-lg bg-sky-500/15 text-sky-300 text-xs font-semibold">
+                  ${CATEGORIES[state.category]}
+                </span>
+              </div>
+              <div class="text-xs text-slate-300">
+                ${turnTeam
+                  ? `Sedang Menjawab: <strong class="text-amber-300">${escapeHtml(turnTeam.name)}</strong>`
+                  : canBuzzPhase
+                    ? '<strong class="text-rose-300">Peluang Rebutan Terbuka! Tekan tombol Rebut!</strong>'
+                    : 'Evaluasi Jawaban'}
+              </div>
+            </div>
+
+            <div class="flex items-center gap-3">
+              <div class="text-right">
+                <div class="text-[11px] font-bold uppercase text-slate-400">Sisa Waktu</div>
+                <div class="text-2xl font-black font-mono ${state.timerRemaining <= 5 ? 'text-rose-400 animate-pulse' : 'text-amber-300'}">
+                  ${state.timerRemaining}d
+                </div>
+              </div>
+              ${!isGuest ? `
+                <button onclick="window.__ccw.resetToLobby()" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-300 border border-slate-700">
+                  ⏹ Akhiri
+                </button>
+              ` : ''}
+            </div>
+
+            <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+              <div class="h-full transition-all duration-500 ${state.timerRemaining <= 5 ? 'bg-rose-500' : 'bg-gradient-to-r from-amber-400 to-emerald-400'}" style="width: ${timerPercent}%"></div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <!-- Panel Soal & Opsi (8 kolom) -->
+            <div class="lg:col-span-8 space-y-4">
+              ${q ? `
+                <div class="glass-card rounded-2xl p-5 sm:p-6 space-y-5">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="px-2.5 py-1 rounded-lg bg-purple-500/20 text-purple-300 border border-purple-400/30 text-xs font-bold">
+                      Topik: ${escapeHtml(q.topik)}
+                    </span>
+                    <span class="text-[11px] font-mono text-slate-500">${escapeHtml(q.id)}</span>
+                  </div>
+
+                  <h2 class="text-base sm:text-xl font-bold text-white leading-relaxed">
+                    ${escapeHtml(q.pertanyaan)}
+                  </h2>
+
+                  <!-- Tombol Rebut Buzzer -->
+                  ${canBuzzPhase ? `
+                    <div class="p-4 rounded-2xl bg-amber-500/10 border border-amber-400/40 space-y-3">
+                      <div class="text-xs font-extrabold text-amber-300 uppercase tracking-wider">
+                        ⚡ Kesempatan Rebutan (${state.timerRemaining} detik tersisa)
+                      </div>
+                      ${buzzableTeams.length > 0 ? `
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          ${buzzableTeams.map(bt => `
+                            <button
+                              onclick="window.__ccw.triggerRebut('${bt.id}')"
+                              class="btn-3d rebut-pulse py-3.5 px-4 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-black text-sm shadow-lg"
+                            >
+                              🔔 REBUT (${escapeHtml(bt.name)})
+                            </button>
+                          `).join('')}
+                        </div>
+                      ` : `
+                        <p class="text-xs text-slate-300">Menunggu tim lain atau AI menekan tombol rebutan...</p>
+                      `}
+                    </div>
+                  ` : ''}
+
+                  <!-- Pilihan Ganda A, B, C, D -->
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    ${['A', 'B', 'C', 'D'].map(optKey => {
+                      const isEval = state.phase === 'EVALUATION';
+                      const isCorrectOpt = optKey === q.jawaban;
+                      const isSelectedOpt = optKey === state.selectedOption;
+
+                      let btnStyle = 'bg-slate-900/90 border-slate-700/90 text-slate-100 hover:border-amber-400/70';
+                      if (isEval) {
+                        if (isCorrectOpt) {
+                          btnStyle = 'bg-emerald-500/25 border-emerald-400 text-emerald-100 ring-2 ring-emerald-400/40';
+                        } else if (isSelectedOpt) {
+                          btnStyle = 'bg-rose-500/25 border-rose-400 text-rose-100';
+                        } else {
+                          btnStyle = 'bg-slate-950/60 border-slate-800 text-slate-400';
+                        }
+                      } else if (!canClickOptions) {
+                        btnStyle = 'bg-slate-900/60 border-slate-800 text-slate-300 cursor-not-allowed';
+                      }
+
+                      return `
+                        <button
+                          ${canClickOptions ? '' : 'disabled'}
+                          onclick="window.__ccw.submitAnswer('${optKey}')"
+                          class="btn-3d p-4 rounded-2xl border text-left flex items-start gap-3 ${btnStyle}"
+                        >
+                          <span class="w-8 h-8 rounded-xl bg-slate-800 border border-slate-600 flex items-center justify-center font-black text-sm shrink-0">
+                            ${optKey}
+                          </span>
+                          <span class="text-xs sm:text-sm font-semibold leading-snug pt-1">
+                            ${escapeHtml(q.opsi[optKey])}
+                          </span>
+                        </button>
+                      `;
+                    }).join('')}
+                  </div>
+
+                  <!-- Evaluasi & Pembahasan -->
+                  ${state.phase === 'EVALUATION' && state.lastEvaluation ? `
+                    <div class="p-4 rounded-2xl bg-slate-900 border ${state.lastEvaluation.delta > 0 ? 'border-emerald-500/50' : state.lastEvaluation.delta < 0 ? 'border-rose-500/50' : 'border-slate-700'} space-y-2.5">
+                      <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="text-sm font-black ${state.lastEvaluation.delta > 0 ? 'text-emerald-300' : state.lastEvaluation.delta < 0 ? 'text-rose-300' : 'text-amber-300'}">
+                          ${escapeHtml(state.lastEvaluation.headline)}
+                        </span>
+                        <span class="text-xs font-extrabold px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300">
+                          Kunci: ${q.jawaban}
+                        </span>
+                      </div>
+                      <p class="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                        <strong class="text-slate-100">Pembahasan:</strong> ${escapeHtml(q.pembahasan)}
+                      </p>
+                      ${!isGuest ? `
+                        <div class="pt-2 flex justify-end">
+                          <button onclick="window.__ccw.continueFromEvaluation()" class="btn-3d px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-black text-xs sm:text-sm">
+                            Soal Berikutnya ➔
+                          </button>
+                        </div>
+                      ` : `
+                        <div class="text-xs text-sky-300 font-semibold pt-1">Menunggu Host melanjutkan ke soal berikutnya...</div>
+                      `}
+                    </div>
+                  ` : ''}
+                </div>
+              ` : ''}
+            </div>
+
+            <!-- Papan Skor Langsung (4 kolom) -->
+            <aside class="lg:col-span-4 space-y-4">
+              <div class="glass-card rounded-2xl p-4 space-y-3">
+                <div class="flex items-center justify-between">
+                  <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-300">📊 Klasemen Langsung</h3>
+                  <span class="text-[11px] text-slate-400">${activeTeams.length} Tim</span>
+                </div>
+
+                <div class="space-y-2.5">
+                  ${sortedLeaderboard.map((t, rankIdx) => {
+                    const isCurrent = t.id === state.currentTurnTeamId;
+                    return `
+                      <div class="p-3 rounded-xl border ${isCurrent ? 'bg-amber-500/15 border-amber-400' : 'bg-slate-900/85 border-slate-800'} flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-2.5 min-w-0">
+                          <span class="w-6 h-6 rounded-lg ${rankIdx === 0 ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-300'} text-xs font-black flex items-center justify-center shrink-0">
+                            ${rankIdx + 1}
+                          </span>
+                          <div class="min-w-0">
+                            <div class="text-xs sm:text-sm font-bold text-white truncate">
+                              ${escapeHtml(t.name)}
+                            </div>
+                            <div class="text-[10px] text-slate-400">
+                              ${t.slotType === 'BOT' ? `🤖 ${AI_LEVELS[t.aiLevel].label}` : '👤 Pemain'}
+                              ${isCurrent ? ' • <span class="text-amber-300 font-bold">Giliran</span>' : ''}
+                            </div>
+                          </div>
+                        </div>
+                        <div class="text-base sm:text-lg font-black font-mono ${t.score < 0 ? 'text-rose-400' : 'text-emerald-300'}">
+                          ${t.score}
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+
+              <div class="glass-card rounded-2xl p-4 text-[11px] text-slate-400 space-y-1.5">
+                <div class="font-bold text-slate-200">Ringkasan Aturan Skor:</div>
+                <div>• Babak Regu Utama (50d): Benar <strong class="text-emerald-300">+100</strong>, Salah/Habis <strong class="text-slate-200">0</strong> (lempar 10d).</div>
+                <div>• Soal Lemparan (5d jawab): Benar <strong class="text-emerald-300">+50</strong>, Salah/Habis <strong class="text-rose-300">-50</strong>.</div>
+                <div>• Babak Rebutan (50d rebut, 5d jawab): Benar <strong class="text-emerald-300">+100</strong>, Salah/Habis <strong class="text-rose-300">-100</strong>.</div>
+              </div>
+            </aside>
+          </div>
+        </main>
+      `;
+    }
+
+    function renderResultView() {
+      const sorted = [...getActiveTeams()].sort((a, b) => b.score - a.score);
+      const champion = sorted[0];
+      return `
+        <main class="flex-1 max-w-4xl w-full mx-auto px-4 py-8 space-y-6">
+          ${renderMcBar()}
+
+          <div class="glass-card rounded-3xl p-6 sm:p-8 text-center space-y-5 border border-amber-400/40">
+            <div class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 text-xs font-black uppercase tracking-wider">
+              🏆 Hasil Akhir Cerdas Cermat Wawasan
+            </div>
+            <h2 class="text-2xl sm:text-4xl font-black text-white">
+              Selamat kepada ${escapeHtml(champion ? champion.name : 'Juara')}!
+            </h2>
+            <p class="text-sm text-slate-300">
+              Kategori: <strong>${CATEGORIES[state.category]}</strong> • Skor Tertinggi: <strong class="text-amber-300">${champion ? champion.score : 0} Poin</strong>
+            </p>
+
+            <div class="max-w-xl mx-auto space-y-2.5 text-left pt-2">
+              ${sorted.map((t, idx) => `
+                <div class="p-4 rounded-2xl border ${idx === 0 ? 'bg-amber-500/15 border-amber-400' : 'bg-slate-900/90 border-slate-800'} flex items-center justify-between">
+                  <div class="flex items-center gap-3">
+                    <span class="w-8 h-8 rounded-xl ${idx === 0 ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200'} font-black flex items-center justify-center">
+                      #${idx + 1}
+                    </span>
+                    <div>
+                      <div class="font-extrabold text-white text-sm sm:text-base">${escapeHtml(t.name)}</div>
+                      <div class="text-xs text-slate-400">${t.slotType === 'BOT' ? `AI (${AI_LEVELS[t.aiLevel].label})` : 'Tim Pemain'}</div>
+                    </div>
+                  </div>
+                  <div class="text-xl font-black font-mono text-amber-300">${t.score}</div>
+                </div>
+              `).join('')}
+            </div>
+
+            <div class="pt-4 flex flex-wrap justify-center gap-3">
+              <button onclick="window.__ccw.resetToLobby()" class="btn-3d px-6 py-3 rounded-2xl bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-black text-sm">
+                🔄 Kembali ke Lobi &amp; Main Lagi
+              </button>
+            </div>
+          </div>
+        </main>
+      `;
+    }
+
+    function renderHistoryModal() {
+      if (!state.showHistoryModal) return '';
+      const used = loadUsedQuestionIds();
+      return `
+        <div class="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div class="glass-card rounded-2xl max-w-md w-full p-5 space-y-4 border border-slate-700">
+            <div class="flex items-center justify-between">
+              <h3 class="text-base font-black text-white">📚 Manajemen Anti-Repeat Bank Soal</h3>
+              <button onclick="window.__ccw.toggleHistoryModal(false)" class="text-slate-400 hover:text-white font-bold">✕</button>
+            </div>
+            <p class="text-xs text-slate-300 leading-relaxed">
+              Sistem mencatat ID soal yang sudah pernah muncul agar tidak berulang pada sesi berikutnya. Saat ini tercatat <strong>${used.size}</strong> dari <strong>${QUESTION_BANK.length}</strong> soal telah digunakan.
+            </p>
+            <div class="flex justify-end gap-2 pt-2">
+              <button onclick="window.__ccw.resetUsedHistory()" class="px-4 py-2 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 text-xs font-bold">
+                Reset Riwayat Soal
+              </button>
+              <button onclick="window.__ccw.toggleHistoryModal(false)" class="px-4 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold">
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function render() {
+      const app = document.getElementById('app');
+      if (!app) return;
+      let content = '';
+      if (state.screen === 'SETUP') content = renderSetupView();
+      else if (state.screen === 'PLAY') content = renderPlayView();
+      else content = renderResultView();
+
+      const toastHtml = state.toastMessage ? `
+        <div class="fixed bottom-5 right-5 z-50 px-4 py-3 rounded-2xl bg-slate-900 border border-amber-400/60 text-amber-200 text-xs sm:text-sm font-bold shadow-2xl">
+          ${escapeHtml(state.toastMessage)}
+        </div>
+      ` : '';
+
+      const loadingOverlayHtml = state.isGeneratingQuestions ? `
+        <div class="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
+          <div class="glass-card rounded-3xl max-w-md w-full p-6 text-center space-y-4 border border-amber-400/50">
+            <div class="w-12 h-12 mx-auto rounded-2xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-2xl animate-bounce">
+              🧠
+            </div>
+            <h3 class="text-base sm:text-lg font-black text-white">Menyiapkan Arena Pertandingan</h3>
+            <p class="text-xs sm:text-sm text-slate-300 leading-relaxed">${escapeHtml(state.loadingMessage || 'AI sedang meracik soal unik...')}</p>
+            <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+              <div class="h-full bg-gradient-to-r from-amber-400 via-orange-500 to-emerald-400 animate-pulse w-full"></div>
+            </div>
+          </div>
+        </div>
+      ` : '';
+
+      app.innerHTML = `${renderHeader()}${content}${renderFooter()}${renderHistoryModal()}${toastHtml}${loadingOverlayHtml}`;
+    }
+
+    function renderFooter() {
+      return `
+        <footer class="mt-auto border-t border-slate-800/80 bg-slate-950/75 backdrop-blur-md">
+          <div class="max-w-6xl mx-auto px-4 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-center sm:text-left">
+            <div class="text-xs text-slate-400">
+              &copy; ${new Date().getFullYear()} <span class="font-bold text-slate-200">Cerdas Cermat Wawasan</span>. Hak Cipta Dilindungi Undang-Undang.
+            </div>
+            <div class="text-[11px] sm:text-xs text-slate-400 flex flex-wrap items-center justify-center sm:justify-end gap-x-3 gap-y-1">
+              <span><strong class="text-amber-300/90">Initiator:</strong> Ahmad Fauzi, S.Pd.</span>
+              <span class="hidden sm:inline text-slate-600">•</span>
+              <span><strong class="text-slate-300">Asal:</strong> SDN Sugihwaras, Kec. Deket, Lamongan</span>
+              <span class="hidden sm:inline text-slate-600">•</span>
+              <span><strong class="text-sky-300/90">DevOps Engineer:</strong> Ella Yulia Cahyani, S.Si.</span>
+            </div>
+          </div>
+        </footer>
+      `;
+    }
+
+    // =========================================================================
+    // 6. KONTROL AKSI GLOBAL & LISTENER SINKRONISASI
+    // =========================================================================
+    window.__ccw = {
+      setMode(mode) {
+        if (state.roomSyncPollId) {
+          clearInterval(state.roomSyncPollId);
+          state.roomSyncPollId = null;
+        }
+        if (mode === 'CREATE_ROOM') {
+          state.mode = 'ONLINE';
+          state.onlineRole = 'HOST';
+          state.onlineSubView = 'CHOOSE';
+          state.roomCode = '';
+          render();
+          return;
+        }
+        if (mode === 'JOIN_ROOM') {
+          state.mode = 'ONLINE';
+          state.onlineRole = 'GUEST';
+          state.onlineSubView = 'CHOOSE';
+          state.roomCode = '';
+          render();
+          return;
+        }
+        state.mode = mode;
+        state.onlineSubView = 'CHOOSE';
+        state.teams = createDefaultTeams(mode);
+        if (mode === 'AI') {
+          state.teams[0].slotType = 'PLAYER';
+          state.teams[1].slotType = 'BOT';
+          state.teams[1].aiLevel = state.globalAiLevel;
+          for (let i = 2; i < state.teams.length; i++) state.teams[i].slotType = 'EMPTY';
+        } else if (mode === 'LOCAL') {
+          state.teams[0].slotType = 'PLAYER';
+          state.teams[1].slotType = 'PLAYER';
+          for (let i = 2; i < state.teams.length; i++) state.teams[i].slotType = 'EMPTY';
+        }
+        render();
+      },
+      createOnlineRoom() {
+        state.mode = 'ONLINE';
+        state.onlineRole = 'HOST';
+        state.onlineSubView = 'LOBBY';
+        state.roomCode = generateRoomCode();
+        state.teams = createDefaultTeams('ONLINE');
+        if (state.hostPlays) {
+          state.teams[0].slotType = 'PLAYER';
+          state.claimedTeamId = 'T1';
+        } else {
+          state.teams[0].slotType = 'EMPTY';
+          state.claimedTeamId = '';
+        }
+        syncRoomSnapshot();
+        ensureRoomSyncPolling();
+        showToast(`Room ${state.roomCode} dibuka! Menunggu peserta bergabung.`);
+        render();
+      },
+      setJoinCodeInput(val) {
+        state.joinCodeInput = String(val || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+      },
+      setGuestTeamNameInput(val) {
+        state.guestTeamNameInput = String(val || '').slice(0, 26);
+      },
+      joinOnlineRoom() {
+        const code = state.joinCodeInput.trim().toUpperCase();
+        const customName = state.guestTeamNameInput.trim();
+        if (!customName) {
+          showToast('Silakan masukkan Nama Tim Anda terlebih dahulu!');
+          return;
+        }
+        if (code.length !== 6) {
+          showToast('Masukkan 6 karakter kode room yang valid!');
+          return;
+        }
+        if (!state.guestSessionId) {
+          state.guestSessionId = `G_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        }
+        state.mode = 'ONLINE';
+        state.onlineRole = 'GUEST';
+        state.onlineSubView = 'LOBBY';
+        state.roomCode = code;
+        state.lastSyncedAt = 0;
+
+        ensureRoomSyncPolling();
+        requestRoomSyncFromHost(code);
+
+        try {
+          const raw = localStorage.getItem(STORAGE_ROOM_PREFIX + code);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            applyIncomingRoomSnapshot(parsed);
+            const openSlot = (parsed.teams || []).find(t => t.slotType === 'EMPTY') || (parsed.teams || [])[1];
+            state.claimedTeamId = openSlot ? openSlot.id : 'T2';
+            const localSlot = getTeamById(state.claimedTeamId);
+            if (localSlot) {
+              localSlot.slotType = 'PLAYER';
+              localSlot.name = customName;
+            }
+            sendGuestAction({
+              kind: 'CLAIM_TEAM',
+              teamId: state.claimedTeamId,
+              teamName: customName,
+              guestSessionId: state.guestSessionId
+            });
+            showToast(`Tim "${customName}" berhasil bergabung ke Room ${code}!`);
+            render();
+            return;
+          }
+        } catch (e) {}
+
+        state.claimedTeamId = 'T2';
+        state.teams = createDefaultTeams('AI');
+        state.teams[1].slotType = 'PLAYER';
+        state.teams[1].name = customName;
+        sendGuestAction({
+          kind: 'CLAIM_TEAM',
+          teamId: state.claimedTeamId,
+          teamName: customName,
+          guestSessionId: state.guestSessionId
+        });
+        showToast(`Menghubungkan tim "${customName}" ke Room ${code}... Pastikan tab Host aktif.`);
+        render();
+      },
+      leaveOnlineLobby() {
+        if (state.roomSyncPollId) {
+          clearInterval(state.roomSyncPollId);
+          state.roomSyncPollId = null;
+        }
+        state.onlineSubView = 'CHOOSE';
+        state.roomCode = '';
+        render();
+      },
+      copyRoomCode() {
+        copyTextFallback(state.roomCode, `Kode Room ${state.roomCode} disalin!`);
+      },
+      copyInviteLink() {
+        const url = `${window.location.origin}${window.location.pathname}?room=${state.roomCode}`;
+        copyTextFallback(url, 'Tautan undangan room berhasil disalin!');
+      },
+      quickAddBot(level) {
+        const emptySlot = state.teams.find(t => t.slotType === 'EMPTY');
+        if (!emptySlot) {
+          showToast('Semua 6 slot tim sudah terisi!');
+          return;
+        }
+        emptySlot.slotType = 'BOT';
+        emptySlot.aiLevel = level;
+        syncRoomSnapshot();
+        render();
+      },
+      claimTeam(teamId) {
+        state.claimedTeamId = teamId;
+        if (state.mode === 'ONLINE' && state.onlineRole === 'GUEST') {
+          const t = getTeamById(teamId);
+          if (t && t.slotType === 'EMPTY') t.slotType = 'PLAYER';
+          sendGuestAction({ kind: 'CLAIM_TEAM', teamId, teamName: t ? t.name : '' });
+        }
+        render();
+      },
+      setCategory(cat) {
+        state.category = cat;
+        syncRoomSnapshot();
+        render();
+      },
+      setQuestionsPerTeam(cnt) {
+        state.questionsPerTeam = Number(cnt);
+        syncRoomSnapshot();
+        render();
+      },
+      setGlobalAiLevel(lvl) {
+        state.globalAiLevel = lvl;
+        state.teams.forEach(t => { if (t.slotType === 'BOT') t.aiLevel = lvl; });
+        syncRoomSnapshot();
+        render();
+      },
+      setHostPlays(plays) {
+        state.hostPlays = Boolean(plays);
+        if (state.mode === 'ONLINE' && state.onlineRole === 'HOST' && state.onlineSubView === 'LOBBY') {
+          if (state.hostPlays) {
+            const slot = state.teams.find(t => t.id === 'T1') || state.teams.find(t => t.slotType === 'EMPTY');
+            if (slot) {
+              slot.slotType = 'PLAYER';
+              state.claimedTeamId = slot.id;
+            }
+          } else if (state.claimedTeamId) {
+            const hostSlot = getTeamById(state.claimedTeamId);
+            if (hostSlot && !hostSlot.guestSessionId) {
+              hostSlot.slotType = 'EMPTY';
+            }
+            state.claimedTeamId = '';
+          }
+        }
+        syncRoomSnapshot();
+        render();
+      },
+      renameTeam(teamId, newName) {
+        const t = getTeamById(teamId);
+        if (t && newName.trim()) {
+          t.name = newName.trim().slice(0, 26);
+          if (state.mode === 'ONLINE' && state.onlineRole === 'GUEST') {
+            sendGuestAction({ kind: 'RENAME_TEAM', teamId, teamName: t.name });
+          } else {
+            syncRoomSnapshot();
+          }
+          render();
+        }
+      },
+      setTeamSlotType(teamId, slotType) {
+        if (state.mode === 'AI' || state.mode === 'LOCAL') return;
+        const t = getTeamById(teamId);
+        if (t) {
+          t.slotType = slotType;
+          if (slotType === 'BOT') t.aiLevel = state.globalAiLevel;
+          syncRoomSnapshot();
+          render();
+        }
+      },
+      setTeamAiLevel(teamId, lvl) {
+        const t = getTeamById(teamId);
+        if (t) {
+          t.aiLevel = lvl;
+          syncRoomSnapshot();
+          render();
+        }
+      },
+      startMatch,
+      triggerRebut,
+      submitAnswer,
+      continueFromEvaluation,
+      resetToLobby,
+      toggleVoice() {
+        MCCommentator.toggleVoice();
+        render();
+      },
+      toggleSfx() {
+        AudioFX.toggle();
+        render();
+      },
+      toggleHistoryModal(open) {
+        state.showHistoryModal = Boolean(open);
+        render();
+      },
+      resetUsedHistory() {
+        saveUsedQuestionIds(new Set());
+        saveUsedQuestionTexts([]);
+        showToast('Riwayat anti-repeat berhasil direset.');
+        render();
+      }
+    };
+
+    if (bc) {
+      bc.onmessage = (ev) => {
+        if (!ev.data) return;
+        if (ev.data.type === 'ROOM_SYNC') {
+          applyIncomingRoomSnapshot(ev.data.payload);
+        } else if (ev.data.type === 'GUEST_ACTION') {
+          handleGuestActionOnHost(ev.data.payload);
+        } else if (ev.data.type === 'PING_SYNC') {
+          if (state.mode === 'ONLINE' && state.onlineRole === 'HOST' && ev.data.payload && ev.data.payload.roomCode === state.roomCode) {
+            syncRoomSnapshot();
+          }
+        }
+      };
+    }
+
+    window.addEventListener('storage', (ev) => {
+      if (state.mode === 'ONLINE' && state.roomCode && ev.newValue) {
+        if (ev.key === STORAGE_ROOM_PREFIX + state.roomCode) {
+          try {
+            applyIncomingRoomSnapshot(JSON.parse(ev.newValue));
+          } catch (e) {}
+        } else if (ev.key === STORAGE_ACTION_PREFIX + state.roomCode) {
+          try {
+            handleGuestActionOnHost(JSON.parse(ev.newValue));
+          } catch (e) {}
+        } else if (ev.key === STORAGE_PING_PREFIX + state.roomCode) {
+          if (state.onlineRole === 'HOST') syncRoomSnapshot();
+        }
+      }
+    });
+
+    window.addEventListener('DOMContentLoaded', () => {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const roomParam = params.get('room');
+        if (roomParam && roomParam.trim().length === 6) {
+          state.mode = 'ONLINE';
+          state.onlineRole = 'GUEST';
+          state.joinCodeInput = roomParam.trim().toUpperCase();
+          window.__ccw.joinOnlineRoom();
+          return;
+        }
+      } catch (e) {}
+      render();
+    });
+  </script>
+</body>
+</html>
