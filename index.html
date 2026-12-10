@@ -569,8 +569,7 @@
     }
 
     async function generateAIQuestions(category, count) {
-      const apiKey = "";
-      const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+      const apiUrl = '/api/generate-questions';
       const recentQuestions = loadUsedQuestionTexts().slice(-20);
       const allGenerated = [];
       const seenInSession = new Set(recentQuestions.map(t => t.toLowerCase().trim()));
@@ -618,7 +617,7 @@ ATURAN:
       const result = await fetchWithRetry(apiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify({payload})
       });
 
       const rawText = result?.candidates?.[0]?.content?.parts?.[0]?.text;
