@@ -2537,5 +2537,56 @@ ATURAN:
       render();
     });
   </script>
+  
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+
+  import {
+    getAuth,
+    signInAnonymously
+  } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
+
+  import {
+    getDatabase
+  } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js";
+
+  const firebaseConfig = {
+  apiKey: "AIzaSyAEVbooECfXy3HTLSlp_vSY9R_EkSbGV08",
+  authDomain: "cerdas-cermat-umum.firebaseapp.com",
+  databaseURL: "https://cerdas-cermat-umum-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "cerdas-cermat-umum",
+  storageBucket: "cerdas-cermat-umum.firebasestorage.app",
+  messagingSenderId: "86715894998",
+  appId: "1:86715894998:web:c6a5b6ebe390e9fc02cd77"
+};
+
+  try {
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const database = getDatabase(app);
+
+    window.firebaseApp = app;
+    window.firebaseAuth = auth;
+    window.firebaseDatabase = database;
+
+    window.firebaseReady = signInAnonymously(auth)
+      .then((credential) => {
+        window.firebaseUser = credential.user;
+        console.log("Firebase berhasil terhubung!");
+        console.log("User ID:", credential.user.uid);
+        return credential.user;
+      })
+      .catch((error) => {
+        console.error("Firebase Authentication gagal:", error);
+        throw error;
+      });
+
+  } catch (error) {
+    console.error("Inisialisasi Firebase gagal:", error);
+  }
+</script>
+</body>
+</html>
+
 </body>
 </html>
