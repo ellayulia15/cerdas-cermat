@@ -46,12 +46,11 @@
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-    import { getFirestore, doc, getDoc, setDoc, onSnapshot, collection, addDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+    import { getDatabase, ref, get, set, push, onValue, onChildAdded } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-database.js";
 
     // =========================================================================
     // 0. INISIALISASI FIREBASE CLOUD MULTIPLAYER LINTAS PERANGKAT
     // =========================================================================
-    const appId = typeof __app_id !== 'undefined' ? __app_id : 'cerdas-cermat-wawasan';
     const firebaseConfig = {
   apiKey: "AIzaSyAEVbooECfXy3HTLSlp_vSY9R_EkSbGV08",
   authDomain: "cerdas-cermat-umum.firebaseapp.com",
@@ -61,17 +60,17 @@
   messagingSenderId: "86715894998",
   appId: "1:86715894998:web:c6a5b6ebe390e9fc02cd77"
 };
-
     let fbApp = null;
-    let fbDb = null;
+    let fbDatabase = null;
     let fbAuth = null;
     let fbUser = null;
     let fbReadyPromise = null;
+    let firebaseError = '';
 
     if (firebaseConfig && firebaseConfig.apiKey) {
       try {
         fbApp = initializeApp(firebaseConfig);
-        fbDb = getFirestore(fbApp);
+        fbDatabase = getDatabase(fbApp);
         fbAuth = getAuth(fbApp);
         fbReadyPromise = (async () => {
           try {
@@ -83,12 +82,18 @@
               fbUser = cred.user;
             }
           } catch (err) {
-            console.warn('Firebase Auth fallback:', err);
+            firebaseError = `${err.code || 'auth/error'}: ${err.message || 'Autentikasi Firebase gagal'}`;
+            if (typeof state !== 'undefined') {
+              reportCloudError('Firebase Auth', err);
+            } else {
+              console.error('Firebase Auth gagal:', err);
+            }
           }
           return fbUser;
         })();
       } catch (e) {
-        fbDb = null;
+        firebaseError = `${e.code || 'firebase/init-error'}: ${e.message || 'Inisialisasi Firebase gagal'}`;
+        fbDatabase = null;
       }
     }
 
@@ -964,12 +969,23 @@ ATURAN TAMBAHAN:
       unsubRoomSnapshot: null,
       unsubActionsSnapshot: null,
       cloudConnected: false,
+      cloudError: firebaseError,
       lastSyncedAt: 0,
       toastMessage: '',
       showHistoryModal: false,
       isGeneratingQuestions: false,
       loadingMessage: ''
     };
+
+    function reportCloudError(context, err) {
+      const detail = err && (err.code || err.message)
+        ? `${err.code || 'error'}: ${err.message || ''}`.trim()
+        : 'Kesalahan tidak diketahui';
+      state.cloudError = `${context}: ${detail}`;
+      state.cloudConnected = false;
+      console.error(`${context}:`, err);
+      render();
+    }
 
     const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('ccw_realtime_sync') : null;
     async function sendGuestAction(actionPayload) {
@@ -986,14 +1002,17 @@ ATURAN TAMBAHAN:
       if (bc) {
         bc.postMessage({ type: 'GUEST_ACTION', payload: packet });
       }
-      if (fbDb && fbReadyPromise) {
+      if (fbDatabase && fbReadyPromise) {
         try {
           await fbReadyPromise;
           if (!fbUser) return;
-          const actionsCol = collection(fbDb, 'artifacts', appId, 'public', 'data', `ccw_actions_${state.roomCode}`);
-          await addDoc(actionsCol, packet);
+          const actionsRef = ref(fbDatabase, `ccw_actions/${state.roomCode}`);
+          await push(actionsRef, {
+            ...packet,
+            authUid: fbUser.uid
+          });
         } catch (err) {
-          console.warn('Gagal mengirim aksi cloud:', err);
+          reportCloudError('Gagal mengirim aksi cloud', err);
         }
       }
     }
@@ -1092,23 +1111,22 @@ ATURAN TAMBAHAN:
       if (bc) {
         bc.postMessage({ type: 'ROOM_SYNC', payload: snapshot });
       }
-      if (fbDb && fbReadyPromise) {
+      if (fbDatabase && fbReadyPromise) {
         try {
           await fbReadyPromise;
           if (!fbUser) return;
-          const roomDocRef = doc(fbDb, 'artifacts', appId, 'public', 'data', 'ccw_rooms', state.roomCode);
-          await setDoc(roomDocRef, {
+          const roomRef = ref(fbDatabase, `ccw_rooms/${state.roomCode}`);
+          await set(roomRef, {
             ...snapshot,
-            teamsJson: JSON.stringify(snapshot.teams),
-            questionJson: JSON.stringify(snapshot.currentQuestion),
-            evalJson: JSON.stringify(snapshot.lastEvaluation)
+            hostUid: fbUser.uid
           });
           if (!state.cloudConnected) {
             state.cloudConnected = true;
-            render();
           }
+          state.cloudError = '';
+          render();
         } catch (err) {
-          console.warn('Cloud sync warning:', err);
+          reportCloudError('Sinkronisasi Realtime Database gagal', err);
         }
       }
     }
@@ -1176,44 +1194,48 @@ ATURAN TAMBAHAN:
 
     async function setupCloudRoomListeners(code) {
       stopCloudListeners();
-      if (!fbDb || !fbReadyPromise || !code) return;
+      if (!fbDatabase || !fbReadyPromise || !code) return;
       try {
         await fbReadyPromise;
         if (!fbUser) return;
 
         if (state.onlineRole === 'GUEST') {
-          const roomDocRef = doc(fbDb, 'artifacts', appId, 'public', 'data', 'ccw_rooms', code);
-          state.unsubRoomSnapshot = onSnapshot(
-            roomDocRef,
-            (docSnap) => {
-              if (docSnap.exists()) {
+          const roomRef = ref(fbDatabase, `ccw_rooms/${code}`);
+          state.unsubRoomSnapshot = onValue(
+            roomRef,
+            (roomSnap) => {
+              state.cloudConnected = true;
+              state.cloudError = '';
+              if (roomSnap.exists()) {
+                const roomData = roomSnap.val();
                 state.cloudConnected = true;
-                applyIncomingRoomSnapshot(docSnap.data());
+                state.cloudError = '';
+                applyIncomingRoomSnapshot(roomData);
+              } else {
+                render();
               }
             },
             (err) => {
-              console.warn('Firestore room listener error:', err);
+              reportCloudError('Listener room Realtime Database gagal', err);
             }
           );
         } else if (state.onlineRole === 'HOST') {
-          const actionsCol = collection(fbDb, 'artifacts', appId, 'public', 'data', `ccw_actions_${code}`);
-          state.unsubActionsSnapshot = onSnapshot(
-            actionsCol,
-            (querySnap) => {
+          const actionsRef = ref(fbDatabase, `ccw_actions/${code}`);
+          state.unsubActionsSnapshot = onChildAdded(
+            actionsRef,
+            (actionSnap) => {
               state.cloudConnected = true;
-              querySnap.docChanges().forEach((change) => {
-                if (change.type === 'added') {
-                  handleGuestActionOnHost(change.doc.data());
-                }
-              });
+              state.cloudError = '';
+              handleGuestActionOnHost(actionSnap.val());
+              render();
             },
             (err) => {
-              console.warn('Firestore actions listener error:', err);
+              reportCloudError('Listener aksi Realtime Database gagal', err);
             }
           );
         }
       } catch (e) {
-        console.warn('Setup cloud listeners failed:', e);
+        reportCloudError('Menyiapkan koneksi Realtime Database gagal', e);
       }
     }
 
@@ -1904,11 +1926,12 @@ ATURAN TAMBAHAN:
             <div>
               <div class="flex flex-wrap items-center gap-2">
                 <span class="text-xs font-bold text-sky-300 uppercase">Room Online Aktif (${state.onlineRole === 'HOST' ? 'Anda sebagai Host' : 'Terhubung sebagai Peserta'})</span>
-                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full ${state.cloudConnected ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300' : 'bg-amber-500/20 border-amber-400/40 text-amber-300'} border text-[10px] font-bold">
-                  <span class="w-1.5 h-1.5 rounded-full ${state.cloudConnected ? 'bg-emerald-400' : 'bg-amber-400'} animate-ping"></span>
-                  ${state.cloudConnected ? 'Cloud Lintas Perangkat Aktif' : 'Sinkronisasi Room Siap'}
+                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full ${state.cloudConnected ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300' : state.cloudError ? 'bg-rose-500/20 border-rose-400/40 text-rose-300' : 'bg-amber-500/20 border-amber-400/40 text-amber-300'} border text-[10px] font-bold">
+                  <span class="w-1.5 h-1.5 rounded-full ${state.cloudConnected ? 'bg-emerald-400' : state.cloudError ? 'bg-rose-400' : 'bg-amber-400'} animate-ping"></span>
+                  ${state.cloudConnected ? 'Cloud Lintas Perangkat Aktif' : state.cloudError ? 'Koneksi Cloud Gagal' : 'Menghubungkan ke Cloud…'}
                 </span>
               </div>
+              ${state.cloudError ? `<div class="mt-2 max-w-xl break-words text-[11px] text-rose-300">${escapeHtml(state.cloudError)}</div>` : ''}
               <div class="flex flex-wrap items-center gap-2 mt-1.5">
                 <span class="px-3 py-1 rounded-xl bg-slate-950 border border-amber-400/50 font-mono text-lg sm:text-xl font-black tracking-widest text-amber-300">
                   ${escapeHtml(state.roomCode)}
@@ -2683,15 +2706,16 @@ ATURAN TAMBAHAN:
         requestRoomSyncFromHost(code);
 
         // 1. Cek Room Lintas Perangkat via Firebase Cloud terlebih dahulu
-        if (fbDb && fbReadyPromise) {
+        if (fbDatabase && fbReadyPromise) {
           try {
             await fbReadyPromise;
             if (fbUser) {
-              const roomDocRef = doc(fbDb, 'artifacts', appId, 'public', 'data', 'ccw_rooms', code);
-              const snapDoc = await getDoc(roomDocRef);
-              if (snapDoc.exists()) {
-                const cloudData = snapDoc.data();
+              const roomRef = ref(fbDatabase, `ccw_rooms/${code}`);
+              const roomSnap = await get(roomRef);
+              if (roomSnap.exists()) {
+                const cloudData = roomSnap.val();
                 state.cloudConnected = true;
+                state.cloudError = '';
                 applyIncomingRoomSnapshot(cloudData);
                 const openSlot = state.teams.find(t => t.slotType === 'EMPTY');
                 if (!openSlot) {
@@ -2714,7 +2738,7 @@ ATURAN TAMBAHAN:
               }
             }
           } catch (err) {
-            console.warn('Cloud join lookup fallback:', err);
+            reportCloudError('Pemeriksaan room di Realtime Database gagal', err);
           }
         }
 
