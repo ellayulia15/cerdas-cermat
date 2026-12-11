@@ -43,7 +43,54 @@
 <body class="antialiased selection:bg-amber-400 selection:text-slate-950">
   <div id="app" class="min-h-screen flex flex-col"></div>
 
-  <script>
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, doc, getDoc, setDoc, onSnapshot, collection, addDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    // =========================================================================
+    // 0. INISIALISASI FIREBASE CLOUD MULTIPLAYER LINTAS PERANGKAT
+    // =========================================================================
+    const appId = typeof __app_id !== 'undefined' ? __app_id : 'cerdas-cermat-wawasan';
+    let firebaseConfig = null;
+    try {
+      if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+        firebaseConfig = JSON.parse(__firebase_config);
+      }
+    } catch (e) {
+      firebaseConfig = null;
+    }
+
+    let fbApp = null;
+    let fbDb = null;
+    let fbAuth = null;
+    let fbUser = null;
+    let fbReadyPromise = null;
+
+    if (firebaseConfig && firebaseConfig.apiKey) {
+      try {
+        fbApp = initializeApp(firebaseConfig);
+        fbDb = getFirestore(fbApp);
+        fbAuth = getAuth(fbApp);
+        fbReadyPromise = (async () => {
+          try {
+            if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+              const cred = await signInWithCustomToken(fbAuth, __initial_auth_token);
+              fbUser = cred.user;
+            } else {
+              const cred = await signInAnonymously(fbAuth);
+              fbUser = cred.user;
+            }
+          } catch (err) {
+            console.warn('Firebase Auth fallback:', err);
+          }
+          return fbUser;
+        })();
+      } catch (e) {
+        fbDb = null;
+      }
+    }
+
     // =========================================================================
     // 1. UTILITAS AUDIO & KOMENTATOR (WEB AUDIO API + WEB SPEECH API)
     // =========================================================================
@@ -254,13 +301,13 @@
         });
         return { opsi, jawaban };
       }
-
-      function addQ(kategori, topik, pertanyaan, optsArray, correctIdx, pembahasan) {
+      function addQ(kategori, topik, pertanyaan, optsArray, correctIdx, pembahasan, level = 'MUDAH') {
         const { opsi, jawaban } = shuffleOptions(optsArray, correctIdx);
         bank.push({
           id: `${kategori}_${String(seq++).padStart(4, '0')}`,
           kategori,
           topik,
+          level,
           pertanyaan,
           opsi,
           jawaban,
@@ -273,109 +320,109 @@
       // -----------------------------------------------------------------------
       const twkSeeds = [
         // 1. Nasionalisme
-        ['Nasionalisme', 'Sikap bangga menggunakan produk dalam negeri serta melestarikan budaya lokal merupakan wujud nyata dari nilai...', ['Nasionalisme', 'Chauvinisme', 'Etnosentrisme', 'Primordialisme'], 0, 'Nasionalisme menumbuhkan cinta tanah air tanpa merendahkan bangsa lain.'],
-        ['Nasionalisme', 'Peristiwa Sumpah Pemuda pada 28 Oktober 1928 menjadi tonggak penting nasionalisme Indonesia karena menegaskan...', ['Satu nusa, satu bangsa, dan satu bahasa persatuan', 'Pembentukan kabinet pertama Republik Indonesia', 'Penyerahan kedaulatan dari Belanda ke Indonesia', 'Berdirinya organisasi Budi Utomo di Jakarta'], 0, 'Sumpah Pemuda menyatukan tekad pemuda lintas daerah dalam satu identitas kebangsaan Indonesia.'],
-        ['Nasionalisme', 'Semangat nasionalisme yang berlebihan hingga menganggap bangsa sendiri paling unggul dan merendahkan bangsa lain disebut...', ['Chauvinisme', 'Patriotisme', 'Humanisme', 'Kosmopolitanisme'], 0, 'Chauvinisme adalah paham cinta tanah air yang sempit dan fanatik berlebihan.'],
-        ['Nasionalisme', 'Organisasi pergerakan modern pertama di Indonesia yang didirikan pada 20 Mei 1908 dan diperingati sebagai Hari Kebangkitan Nasional adalah...', ['Budi Utomo', 'Sarekat Islam', 'Indische Partij', 'Perhimpunan Indonesia'], 0, 'Budi Utomo didirikan oleh Dr. Soetomo dan para mahasiswa STOVIA pada 20 Mei 1908.'],
-        ['Nasionalisme', 'Pencipta lagu kebangsaan Indonesia Raya yang pertama kali diperdengarkan pada Kongres Pemuda II adalah...', ['Wage Rudolf Supratman', 'Ismail Marzuki', 'Cornel Simanjuntak', 'Kusbini'], 0, 'W.R. Supratman memperdengarkan lagu Indonesia Raya dengan biola pada 28 Oktober 1928.'],
-        ['Nasionalisme', 'Ketika terjadi bencana alam di wilayah lain di Indonesia, warga dari berbagai daerah menggalang bantuan tanpa memandang asal suku. Sikap ini mencerminkan...', ['Solidaritas kebangsaan dan persatuan nasional', 'Kepentingan ekonomi antardaerah', 'Sikap primordialisme kedaerahan', 'Netralitas sosial semata'], 0, 'Rasa senasib sepenanggungan memperkuat ikatan persatuan bangsa Indonesia.'],
-        ['Nasionalisme', 'Dalam rapat perencanaan pembangunan daerah, seorang tokoh mengusulkan agar program prioritas tetap selaras dengan kepentingan nasional di atas kepentingan golongan. Hal ini mencerminkan prinsip...', ['Mengutamakan kepentingan bangsa dan negara di atas kepentingan pribadi/golongan', 'Sentralisasi kekuasaan mutlak', 'Penyeragaman budaya lokal', 'Eksklusivisme kelompok mayoritas'], 0, 'Nasionalisme menuntut penempatan kepentingan nasional di atas kepentingan sektoral.'],
+        ['Nasionalisme', 'Sikap bangga menggunakan produk dalam negeri serta melestarikan budaya lokal merupakan wujud nyata dari nilai...', ['Nasionalisme', 'Chauvinisme', 'Etnosentrisme', 'Primordialisme'], 0, 'Nasionalisme menumbuhkan cinta tanah air tanpa merendahkan bangsa lain.', 'MUDAH'],
+        ['Nasionalisme', 'Peristiwa Sumpah Pemuda pada 28 Oktober 1928 menjadi tonggak penting nasionalisme Indonesia karena menegaskan...', ['Satu nusa, satu bangsa, dan satu bahasa persatuan', 'Pembentukan kabinet pertama Republik Indonesia', 'Penyerahan kedaulatan dari Belanda ke Indonesia', 'Berdirinya organisasi Budi Utomo di Jakarta'], 0, 'Sumpah Pemuda menyatukan tekad pemuda lintas daerah dalam satu identitas kebangsaan Indonesia.', 'MUDAH'],
+        ['Nasionalisme', 'Semangat nasionalisme yang berlebihan hingga menganggap bangsa sendiri paling unggul dan merendahkan bangsa lain disebut...', ['Chauvinisme', 'Patriotisme', 'Humanisme', 'Kosmopolitanisme'], 0, 'Chauvinisme adalah paham cinta tanah air yang sempit dan fanatik berlebihan.', 'MUDAH'],
+        ['Nasionalisme', 'Organisasi pergerakan modern pertama di Indonesia yang didirikan pada 20 Mei 1908 dan diperingati sebagai Hari Kebangkitan Nasional adalah...', ['Budi Utomo', 'Sarekat Islam', 'Indische Partij', 'Perhimpunan Indonesia'], 0, 'Budi Utomo didirikan oleh Dr. Soetomo dan para mahasiswa STOVIA pada 20 Mei 1908.', 'MUDAH'],
+        ['Nasionalisme', 'Pencipta lagu kebangsaan Indonesia Raya yang pertama kali diperdengarkan pada Kongres Pemuda II adalah...', ['Wage Rudolf Supratman', 'Ismail Marzuki', 'Cornel Simanjuntak', 'Kusbini'], 0, 'W.R. Supratman memperdengarkan lagu Indonesia Raya dengan biola pada 28 Oktober 1928.', 'MUDAH'],
+        ['Nasionalisme', 'Ketika terjadi bencana alam di wilayah lain di Indonesia, warga dari berbagai daerah menggalang bantuan tanpa memandang asal suku. Sikap ini mencerminkan...', ['Solidaritas kebangsaan dan persatuan nasional', 'Kepentingan ekonomi antardaerah', 'Sikap primordialisme kedaerahan', 'Netralitas sosial semata'], 0, 'Rasa senasib sepenanggungan memperkuat ikatan persatuan bangsa Indonesia.', 'SEDANG'],
+        ['Nasionalisme', 'Dalam rapat perencanaan pembangunan daerah, seorang tokoh mengusulkan agar program prioritas tetap selaras dengan kepentingan nasional di atas kepentingan golongan. Hal ini mencerminkan prinsip...', ['Mengutamakan kepentingan bangsa dan negara di atas kepentingan pribadi/golongan', 'Sentralisasi kekuasaan mutlak', 'Penyeragaman budaya lokal', 'Eksklusivisme kelompok mayoritas'], 0, 'Nasionalisme menuntut penempatan kepentingan nasional di atas kepentingan sektoral.', 'SULIT'],
         // 2. Integritas
-        ['Integritas', 'Keselarasan antara pikiran, perkataan, dan perbuatan yang berpegang teguh pada prinsip moral disebut...', ['Integritas', 'Kompromi', 'Popularitas', 'Senioritas'], 0, 'Integritas bermakna konsistensi antara nilai etika yang diyakini dengan tindakan nyata.'],
-        ['Integritas', 'Komisi Pemberantasan Korupsi (KPK) menanamkan 9 nilai antikorupsi, di antaranya jujur, peduli, mandiri, disiplin, tanggung jawab, kerja keras, sederhana, berani, dan...', ['Adil', 'Ambisius', 'Eksklusif', 'Pragmatis'], 0, 'Sembilan nilai antikorupsi KPK: Jujur, Peduli, Mandiri, Disiplin, Tanggung jawab, Kerja keras, Sederhana, Berani, dan Adil.'],
-        ['Integritas', 'Pemberian dalam arti luas kepada penyelenggara negara yang berkaitan dengan jabatannya dan berlawanan dengan kewajibannya disebut...', ['Gratifikasi', 'Restitusi', 'Subsidi', 'Remunerasi'], 0, 'Gratifikasi diatur dalam UU Tipikor sebagai pemberian yang berpotensi menimbulkan konflik kepentingan.'],
-        ['Integritas', 'Seorang pegawai pelayanan publik menolak bingkisan dari pemohon izin yang berharap berkasnya diproses lebih cepat dari antrean. Sikap pegawai tersebut menunjukkan nilai...', ['Integritas dan keadilan dalam pelayanan', 'Ketidakramahan terhadap masyarakat', 'Kaku terhadap inovasi pelayanan', 'Penolakan kerja sama antarlembaga'], 0, 'Menolak pemberian tidak sah demi menjaga keadilan antrean merupakan wujud integritas aparatur.'],
-        ['Integritas', 'Benturan kepentingan (conflict of interest) dapat dicegah di lingkungan pelayanan publik dengan cara...', ['Transparansi dan objektivitas pengambilan keputusan', 'Mengutamakan kerabat dekat dalam seleksi', 'Menutup akses informasi publik', 'Menerima komisi di luar ketentuan'], 0, 'Transparansi dan akuntabilitas mencegah penyalahgunaan wewenang akibat konflik kepentingan.'],
-        ['Integritas', 'Seorang bendahara menemukan kelebihan dana perjalanan dinas sebesar Rp250.000 yang tidak terpakai dan segera mengembalikannya ke kas negara. Tindakan ini mencerminkan...', ['Kejujuran dan akuntabilitas pengelolaan anggaran', 'Ketidakmampuan menyerap anggaran', 'Kepatuhan karena takut diaudit saja', 'Pemborosan administrasi keuangan'], 0, 'Mengembalikan sisa dana yang bukan haknya merupakan wujud nyata kejujuran dan tanggung jawab.'],
+        ['Integritas', 'Keselarasan antara pikiran, perkataan, dan perbuatan yang berpegang teguh pada prinsip moral disebut...', ['Integritas', 'Kompromi', 'Popularitas', 'Senioritas'], 0, 'Integritas bermakna konsistensi antara nilai etika yang diyakini dengan tindakan nyata.', 'MUDAH'],
+        ['Integritas', 'Komisi Pemberantasan Korupsi (KPK) menanamkan 9 nilai antikorupsi, di antaranya jujur, peduli, mandiri, disiplin, tanggung jawab, kerja keras, sederhana, berani, dan...', ['Adil', 'Ambisius', 'Eksklusif', 'Pragmatis'], 0, 'Sembilan nilai antikorupsi KPK: Jujur, Peduli, Mandiri, Disiplin, Tanggung jawab, Kerja keras, Sederhana, Berani, dan Adil.', 'MUDAH'],
+        ['Integritas', 'Pemberian dalam arti luas kepada penyelenggara negara yang berkaitan dengan jabatannya dan berlawanan dengan kewajibannya disebut...', ['Gratifikasi', 'Restitusi', 'Subsidi', 'Remunerasi'], 0, 'Gratifikasi diatur dalam UU Tipikor sebagai pemberian yang berpotensi menimbulkan konflik kepentingan.', 'MUDAH'],
+        ['Integritas', 'Seorang pegawai pelayanan publik menolak bingkisan dari pemohon izin yang berharap berkasnya diproses lebih cepat dari antrean. Sikap pegawai tersebut menunjukkan nilai...', ['Integritas dan keadilan dalam pelayanan', 'Ketidakramahan terhadap masyarakat', 'Kaku terhadap inovasi pelayanan', 'Penolakan kerja sama antarlembaga'], 0, 'Menolak pemberian tidak sah demi menjaga keadilan antrean merupakan wujud integritas aparatur.', 'SEDANG'],
+        ['Integritas', 'Benturan kepentingan (conflict of interest) dapat dicegah di lingkungan pelayanan publik dengan cara...', ['Transparansi dan objektivitas pengambilan keputusan', 'Mengutamakan kerabat dekat dalam seleksi', 'Menutup akses informasi publik', 'Menerima komisi di luar ketentuan'], 0, 'Transparansi dan akuntabilitas mencegah penyalahgunaan wewenang akibat konflik kepentingan.', 'SEDANG'],
+        ['Integritas', 'Seorang bendahara menemukan kelebihan dana perjalanan dinas sebesar Rp250.000 yang tidak terpakai dan segera mengembalikannya ke kas negara. Tindakan ini mencerminkan...', ['Kejujuran dan akuntabilitas pengelolaan anggaran', 'Ketidakmampuan menyerap anggaran', 'Kepatuhan karena takut diaudit saja', 'Pemborosan administrasi keuangan'], 0, 'Mengembalikan sisa dana yang bukan haknya merupakan wujud nyata kejujuran dan tanggung jawab.', 'SULIT'],
         // 3. Bela Negara
-        ['Bela Negara', 'Menurut Pasal 27 Ayat (3) UUD NRI Tahun 1945, setiap warga negara berhak dan wajib ikut serta dalam upaya...', ['Pembelaan negara', 'Pemilihan kepala daerah', 'Pengelolaan BUMN', 'Penyusunan anggaran desa'], 0, 'Pasal 27 Ayat (3) UUD 1945 menegaskan hak dan kewajiban setiap warga negara dalam pembelaan negara.'],
-        ['Bela Negara', 'Pertempuran 10 November 1945 di Surabaya yang diperingati sebagai Hari Pahlawan dipicu oleh ultimatum sekutu setelah tewasnya...', ['Brigadir Jenderal A.W.S. Mallaby', 'Jenderal Sudirman', 'Letnan Kolonel Isdiman', 'Kapten Pierre Tendean'], 0, 'Tewasnya Brigjen Mallaby memicu ultimatum Sekutu yang ditolak arek-arek Surabaya pimpinan Bung Tomo.'],
-        ['Bela Negara', 'Sistem pertahanan dan keamanan negara Indonesia menempatkan TNI dan Polri sebagai kekuatan utama, sedangkan rakyat berperan sebagai...', ['Kekuatan pendukung', 'Kekuatan cadangan luar negeri', 'Pengamat netral', 'Pihak non-kombatan mutlak'], 0, 'Pasal 30 Ayat (2) UUD 1945 mengatur Sishankamrata dengan TNI/Polri sebagai kekuatan utama dan rakyat sebagai kekuatan pendukung.'],
-        ['Bela Negara', 'Ancaman terhadap kedaulatan negara di era digital seperti penyebaran hoaks pemecah belah persatuan termasuk kategori ancaman...', ['Nonmiliter di bidang sosial budaya dan informasi', 'Militer konvensional', 'Agresi teritorial langsung', 'Bencana geologis'], 0, 'Ancaman nonmiliter berdimensi ideologi, politik, ekonomi, sosial budaya, serta teknologi informasi.'],
-        ['Bela Negara', 'Seorang tenaga medis tetap bertugas melayani pasien di daerah terpencil dengan penuh dedikasi. Tindakan tersebut merupakan wujud bela negara melalui...', ['Pengabdian sesuai profesi untuk kesejahteraan bangsa', 'Wajib militer bersenjata', 'Tugas diplomasi luar negeri', 'Pengawasan keamanan perbatasan'], 0, 'Salah satu nilai dasar bela negara adalah pengabdian sesuai dengan profesi masing-masing.'],
-        ['Bela Negara', 'Lima nilai dasar bela negara meliputi cinta tanah air, sadar berbangsa dan bernegara, setia pada Pancasila sebagai ideologi negara, rela berkorban untuk bangsa dan negara, serta...', ['Memiliki kemampuan awal bela negara', 'Menguasai teknologi persenjataan berat', 'Menjadi anggota organisasi politik', 'Menolak kerja sama internasional'], 0, 'Kemampuan awal bela negara mencakup kesiapan fisik maupun mental dalam menghadapi tantangan bangsa.'],
+        ['Bela Negara', 'Menurut Pasal 27 Ayat (3) UUD NRI Tahun 1945, setiap warga negara berhak dan wajib ikut serta dalam upaya...', ['Pembelaan negara', 'Pemilihan kepala daerah', 'Pengelolaan BUMN', 'Penyusunan anggaran desa'], 0, 'Pasal 27 Ayat (3) UUD 1945 menegaskan hak dan kewajiban setiap warga negara dalam pembelaan negara.', 'MUDAH'],
+        ['Bela Negara', 'Pertempuran 10 November 1945 di Surabaya yang diperingati sebagai Hari Pahlawan dipicu oleh ultimatum sekutu setelah tewasnya...', ['Brigadir Jenderal A.W.S. Mallaby', 'Jenderal Sudirman', 'Letnan Kolonel Isdiman', 'Kapten Pierre Tendean'], 0, 'Tewasnya Brigjen Mallaby memicu ultimatum Sekutu yang ditolak arek-arek Surabaya pimpinan Bung Tomo.', 'MUDAH'],
+        ['Bela Negara', 'Sistem pertahanan dan keamanan negara Indonesia menempatkan TNI dan Polri sebagai kekuatan utama, sedangkan rakyat berperan sebagai...', ['Kekuatan pendukung', 'Kekuatan cadangan luar negeri', 'Pengamat netral', 'Pihak non-kombatan mutlak'], 0, 'Pasal 30 Ayat (2) UUD 1945 mengatur Sishankamrata dengan TNI/Polri sebagai kekuatan utama dan rakyat sebagai kekuatan pendukung.', 'SEDANG'],
+        ['Bela Negara', 'Ancaman terhadap kedaulatan negara di era digital seperti penyebaran hoaks pemecah belah persatuan termasuk kategori ancaman...', ['Nonmiliter di bidang sosial budaya dan informasi', 'Militer konvensional', 'Agresi teritorial langsung', 'Bencana geologis'], 0, 'Ancaman nonmiliter berdimensi ideologi, politik, ekonomi, sosial budaya, serta teknologi informasi.', 'SEDANG'],
+        ['Bela Negara', 'Seorang tenaga medis tetap bertugas melayani pasien di daerah terpencil dengan penuh dedikasi. Tindakan tersebut merupakan wujud bela negara melalui...', ['Pengabdian sesuai profesi untuk kesejahteraan bangsa', 'Wajib militer bersenjata', 'Tugas diplomasi luar negeri', 'Pengawasan keamanan perbatasan'], 0, 'Salah satu nilai dasar bela negara adalah pengabdian sesuai dengan profesi masing-masing.', 'SEDANG'],
+        ['Bela Negara', 'Lima nilai dasar bela negara meliputi cinta tanah air, sadar berbangsa dan bernegara, setia pada Pancasila sebagai ideologi negara, rela berkorban untuk bangsa dan negara, serta...', ['Memiliki kemampuan awal bela negara', 'Menguasai teknologi persenjataan berat', 'Menjadi anggota organisasi politik', 'Menolak kerja sama internasional'], 0, 'Kemampuan awal bela negara mencakup kesiapan fisik maupun mental dalam menghadapi tantangan bangsa.', 'SULIT'],
         // 4. Empat Konsensus Kebangsaan
-        ['Empat Konsensus', 'Empat konsensus dasar kehidupan berbangsa dan bernegara Indonesia meliputi Pancasila, UUD NRI Tahun 1945, NKRI, dan...', ['Bhinneka Tunggal Ika', 'Wawasan Nusantara', 'Ketahanan Nasional', 'Trias Politika'], 0, 'Empat konsensus kebangsaan: Pancasila, UUD 1945, NKRI, dan Bhinneka Tunggal Ika.'],
-        ['Empat Konsensus', 'Rumusan dasar negara Pancasila yang sah dan mengikat tercantum dalam Pembukaan UUD NRI Tahun 1945 pada alinea ke-...', ['Empat', 'Pertama', 'Kedua', 'Ketiga'], 0, 'Alinea keempat Pembukaan UUD 1945 memuat tujuan negara serta lima sila Pancasila.'],
-        ['Empat Konsensus', 'Semboyan Bhinneka Tunggal Ika berasal dari kitab Sutasoma karangan...', ['Mpu Tantular', 'Mpu Prapanca', 'Mpu Sedah', 'Mpu Panuluh'], 0, 'Kitab Sutasoma ditulis oleh Mpu Tantular pada masa Kerajaan Majapahit.'],
-        ['Empat Konsensus', 'Bentuk negara Indonesia menurut Pasal 1 Ayat (1) UUD NRI Tahun 1945 adalah Negara Kesatuan yang berbentuk...', ['Republik', 'Federasi', 'Serikat', 'Monarki Konstitusional'], 0, 'Pasal 1 Ayat (1) UUD 1945 berbunyi: Negara Indonesia ialah Negara Kesatuan, yang berbentuk Republik.'],
-        ['Empat Konsensus', 'Lembaga negara yang berwenang menguji undang-undang terhadap Undang-Undang Dasar serta memutus sengketa hasil pemilu adalah...', ['Mahkamah Konstitusi', 'Mahkamah Agung', 'Komisi Yudisial', 'Dewan Perwakilan Daerah'], 0, 'Wewenang Mahkamah Konstitusi tercantum dalam Pasal 24C UUD NRI Tahun 1945.'],
-        ['Empat Konsensus', 'Panitia Sembilan berhasil merumuskan rancangan dasar negara pada tanggal 22 Juni 1945 yang dikenal dengan nama...', ['Piagam Jakarta (Jakarta Charter)', 'Dasasila Bandung', 'Traktat London', 'Dekrit Presiden'], 0, 'Piagam Jakarta ditandatangani oleh Panitia Sembilan pada 22 Juni 1945 sebelum disahkan PPKI pada 18 Agustus 1945.'],
-        ['Empat Konsensus', 'Cara pandang dan sikap bangsa Indonesia mengenai diri dan lingkungannya yang serba beragam dengan mengutamakan persatuan dan kesatuan wilayah disebut...', ['Wawasan Nusantara', 'Politik Bebas Aktif', 'Otonomi Khusus', 'Desentralisasi Fiskal'], 0, 'Wawasan Nusantara memandang kepulauan Indonesia sebagai satu kesatuan politik, ekonomi, sosial budaya, dan pertahanan keamanan.'],
+        ['Empat Konsensus', 'Empat konsensus dasar kehidupan berbangsa dan bernegara Indonesia meliputi Pancasila, UUD NRI Tahun 1945, NKRI, dan...', ['Bhinneka Tunggal Ika', 'Wawasan Nusantara', 'Ketahanan Nasional', 'Trias Politika'], 0, 'Empat konsensus kebangsaan: Pancasila, UUD 1945, NKRI, dan Bhinneka Tunggal Ika.', 'MUDAH'],
+        ['Empat Konsensus', 'Rumusan dasar negara Pancasila yang sah dan mengikat tercantum dalam Pembukaan UUD NRI Tahun 1945 pada alinea ke-...', ['Empat', 'Pertama', 'Kedua', 'Ketiga'], 0, 'Alinea keempat Pembukaan UUD 1945 memuat tujuan negara serta lima sila Pancasila.', 'MUDAH'],
+        ['Empat Konsensus', 'Semboyan Bhinneka Tunggal Ika berasal dari kitab Sutasoma karangan...', ['Mpu Tantular', 'Mpu Prapanca', 'Mpu Sedah', 'Mpu Panuluh'], 0, 'Kitab Sutasoma ditulis oleh Mpu Tantular pada masa Kerajaan Majapahit.', 'MUDAH'],
+        ['Empat Konsensus', 'Bentuk negara Indonesia menurut Pasal 1 Ayat (1) UUD NRI Tahun 1945 adalah Negara Kesatuan yang berbentuk...', ['Republik', 'Federasi', 'Serikat', 'Monarki Konstitusional'], 0, 'Pasal 1 Ayat (1) UUD 1945 berbunyi: Negara Indonesia ialah Negara Kesatuan, yang berbentuk Republik.', 'MUDAH'],
+        ['Empat Konsensus', 'Lembaga negara yang berwenang menguji undang-undang terhadap Undang-Undang Dasar serta memutus sengketa hasil pemilu adalah...', ['Mahkamah Konstitusi', 'Mahkamah Agung', 'Komisi Yudisial', 'Dewan Perwakilan Daerah'], 0, 'Wewenang Mahkamah Konstitusi tercantum dalam Pasal 24C UUD NRI Tahun 1945.', 'SEDANG'],
+        ['Empat Konsensus', 'Panitia Sembilan berhasil merumuskan rancangan dasar negara pada tanggal 22 Juni 1945 yang dikenal dengan nama...', ['Piagam Jakarta (Jakarta Charter)', 'Dasasila Bandung', 'Traktat London', 'Dekrit Presiden'], 0, 'Piagam Jakarta ditandatangani oleh Panitia Sembilan pada 22 Juni 1945 sebelum disahkan PPKI pada 18 Agustus 1945.', 'SEDANG'],
+        ['Empat Konsensus', 'Cara pandang dan sikap bangsa Indonesia mengenai diri dan lingkungannya yang serba beragam dengan mengutamakan persatuan dan kesatuan wilayah disebut...', ['Wawasan Nusantara', 'Politik Bebas Aktif', 'Otonomi Khusus', 'Desentralisasi Fiskal'], 0, 'Wawasan Nusantara memandang kepulauan Indonesia sebagai satu kesatuan politik, ekonomi, sosial budaya, dan pertahanan keamanan.', 'SULIT'],
         // 5. Bahasa Indonesia
-        ['Bahasa Indonesia', 'Kedudukan Bahasa Indonesia sebagai bahasa negara secara resmi tercantum dalam UUD NRI Tahun 1945 pada Pasal...', ['36', '35', '36A', '36B'], 0, 'Pasal 36 UUD 1945 menyatakan bahwa Bahasa Negara ialah Bahasa Indonesia.'],
-        ['Bahasa Indonesia', 'Manakah penulisan kata baku yang sesuai dengan kaidah EYD V / KBBI?', ['Apotek dan analisis', 'Apotik dan analisa', 'Apotek dan analisa', 'Apotik dan analisis'], 0, 'Bentuk baku dalam KBBI adalah "apotek" dan "analisis".'],
-        ['Bahasa Indonesia', 'Manakah kalimat berikut yang merupakan kalimat efektif?', ['Para siswa sedang mengikuti upacara bendera di lapangan.', 'Para siswa-siswa sedang mengikuti upacara bendera.', 'Bagi semua peserta diharapkan hadir tepat waktu.', 'Demi untuk kelancaran acara, hadirin dimohon tenang.'], 0, 'Kata "para" sudah bermakna jamak sehingga tidak perlu diikuti bentuk ulang "siswa-siswa".'],
-        ['Bahasa Indonesia', 'Penulisan kata depan "di" yang tepat terdapat pada kalimat...', ['Ibu membeli sayur di pasar tradisional.', 'Buku itu diletakkan dimeja belajar.', 'Surat tersebut sudah dikirimkan kepada pihak terkait.', 'Adik sedang bermain dihalaman rumah.'], 0, 'Kata depan "di" yang menunjukkan tempat ditulis terpisah dari kata yang mengikutinya ("di pasar").'],
-        ['Bahasa Indonesia', 'Penulisan huruf kapital yang tepat sesuai EYD V terdapat pada kalimat...', ['Presiden meresmikan bendungan baru di Provinsi Jawa Timur.', 'presiden meresmikan bendungan baru di provinsi Jawa Timur.', 'Presiden meresmikan Bendungan Baru di provinsi jawa timur.', 'Presiden Meresmikan Bendungan Baru Di Provinsi Jawa Timur.'], 0, 'Nama jabatan tanpa diikuti nama orang ditulis kecil, sedangkan nama provinsi ditulis dengan huruf awal kapital.'],
-        ['Bahasa Indonesia', 'Makna istilah "akselerasi" dalam konteks pembangunan nasional adalah...', ['Percepatan', 'Pemerataan', 'Pengawasan', 'Pemeliharaan'], 0, 'Menurut KBBI, akselerasi berarti percepatan atau peningkatan kecepatan.']
+        ['Bahasa Indonesia', 'Kedudukan Bahasa Indonesia sebagai bahasa negara secara resmi tercantum dalam UUD NRI Tahun 1945 pada Pasal...', ['36', '35', '36A', '36B'], 0, 'Pasal 36 UUD 1945 menyatakan bahwa Bahasa Negara ialah Bahasa Indonesia.', 'MUDAH'],
+        ['Bahasa Indonesia', 'Manakah penulisan kata baku yang sesuai dengan kaidah EYD V / KBBI?', ['Apotek dan analisis', 'Apotik dan analisa', 'Apotek dan analisa', 'Apotik dan analisis'], 0, 'Bentuk baku dalam KBBI adalah "apotek" dan "analisis".', 'SEDANG'],
+        ['Bahasa Indonesia', 'Manakah kalimat berikut yang merupakan kalimat efektif?', ['Para siswa sedang mengikuti upacara bendera di lapangan.', 'Para siswa-siswa sedang mengikuti upacara bendera.', 'Bagi semua peserta diharapkan hadir tepat waktu.', 'Demi untuk kelancaran acara, hadirin dimohon tenang.'], 0, 'Kata "para" sudah bermakna jamak sehingga tidak perlu diikuti bentuk ulang "siswa-siswa".', 'SULIT'],
+        ['Bahasa Indonesia', 'Penulisan kata depan "di" yang tepat terdapat pada kalimat...', ['Ibu membeli sayur di pasar tradisional.', 'Buku itu diletakkan dimeja belajar.', 'Surat tersebut sudah dikirimkan kepada pihak terkait.', 'Adik sedang bermain dihalaman rumah.'], 0, 'Kata depan "di" yang menunjukkan tempat ditulis terpisah dari kata yang mengikutinya ("di pasar").', 'SEDANG'],
+        ['Bahasa Indonesia', 'Penulisan huruf kapital yang tepat sesuai EYD V terdapat pada kalimat...', ['Presiden meresmikan bendungan baru di Provinsi Jawa Timur.', 'presiden meresmikan bendungan baru di provinsi Jawa Timur.', 'Presiden meresmikan Bendungan Baru di provinsi jawa timur.', 'Presiden Meresmikan Bendungan Baru Di Provinsi Jawa Timur.'], 0, 'Nama jabatan tanpa diikuti nama orang ditulis kecil, sedangkan nama provinsi ditulis dengan huruf awal kapital.', 'SULIT'],
+        ['Bahasa Indonesia', 'Makna istilah "akselerasi" dalam konteks pembangunan nasional adalah...', ['Percepatan', 'Pemerataan', 'Pengawasan', 'Pemeliharaan'], 0, 'Menurut KBBI, akselerasi berarti percepatan atau peningkatan kecepatan.', 'MUDAH']
       ];
 
       // -----------------------------------------------------------------------
       // B. PENGETAHUAN UMUM TINGKAT SD - Simbol Negara, Geografi, Budaya, Sains
       // -----------------------------------------------------------------------
       const umumSeeds = [
-        ['Simbol Negara', 'Jumlah bulu pada masing-masing sayap burung Garuda Pancasila yang melambangkan tanggal kemerdekaan Indonesia adalah...', ['17 helai', '8 helai', '19 helai', '45 helai'], 0, 'Sayap Garuda Pancasila berjumlah 17 helai pada tiap sisi, melambangkan tanggal 17 Agustus.'],
-        ['Simbol Negara', 'Hari Pendidikan Nasional (Hardiknas) diperingati setiap tanggal 2 Mei bertepatan dengan hari lahir tokoh pendidikan...', ['Ki Hajar Dewantara', 'R.A. Kartini', 'Dewi Sartika', 'Mohammad Syafei'], 0, 'Ki Hajar Dewantara lahir pada 2 Mei 1889 dan dijuluki Bapak Pendidikan Nasional.'],
-        ['Sejarah & Pahlawan', 'Kerajaan Hindu tertua di Indonesia yang berdiri sekitar abad ke-4 Masehi di Kalimantan Timur adalah...', ['Kerajaan Kutai', 'Kerajaan Tarumanegara', 'Kerajaan Sriwijaya', 'Kerajaan Majapahit'], 0, 'Kerajaan Kutai dengan raja terkenal Mulawarman meninggalkan prasasti Yupa di Kalimantan Timur.'],
-        ['Sejarah & Pahlawan', 'Proklamasi Kemerdekaan Indonesia dibacakan oleh Ir. Soekarno didampingi Drs. Moh. Hatta pada tanggal 17 Agustus 1945 di...', ['Jalan Pegangsaan Timur Nomor 56, Jakarta', 'Jalan Imam Bonjol Nomor 1, Jakarta', 'Lapangan Ikada, Jakarta', 'Rengasdengklok, Karawang'], 0, 'Proklamasi dibacakan di kediaman Ir. Soekarno, Jl. Pegangsaan Timur No. 56 Jakarta.'],
-        ['Sejarah & Pahlawan', 'Pahlawan nasional wanita dari Aceh yang gigih memimpin perlawanan rakyat melawan penjajah Belanda hingga gugur di Sumedang adalah...', ['Cut Nyak Dien', 'Martha Christina Tiahahu', 'R.A. Kartini', 'Nyi Ageng Serang'], 0, 'Cut Nyak Dien adalah pahlawan nasional asal Aceh yang berjuang bersama Teuku Umar.'],
-        ['Geografi & Transportasi', 'Jumlah provinsi di Negara Kesatuan Republik Indonesia saat ini adalah...', ['38 provinsi', '34 provinsi', '36 provinsi', '37 provinsi'], 0, 'Indonesia memiliki 38 provinsi setelah pemekaran di wilayah Papua.'],
-        ['Geografi & Transportasi', 'Selat yang memisahkan Pulau Jawa dan Pulau Sumatra adalah...', ['Selat Sunda', 'Selat Malaka', 'Selat Bali', 'Selat Makassar'], 0, 'Selat Sunda terletak di antara Pulau Jawa dan Pulau Sumatra.'],
-        ['Geografi & Transportasi', 'Bandara Internasional Soekarno-Hatta terletak di kota...', ['Tangerang, Banten', 'Bekasi, Jawa Barat', 'Bogor, Jawa Barat', 'Depok, Jawa Barat'], 0, 'Bandara Internasional Soekarno-Hatta berlokasi di Kota Tangerang, Provinsi Banten.'],
-        ['Geografi & Transportasi', 'Danau vulkanik terbesar di Indonesia yang berada di Provinsi Sumatra Utara dan memiliki Pulau Samosir di tengahnya adalah...', ['Danau Toba', 'Danau Singkarak', 'Danau Sentani', 'Danau Poso'], 0, 'Danau Toba di Sumatra Utara merupakan danau vulkanik terbesar di Indonesia dan Asia Tenggara.'],
-        ['Geografi & Transportasi', 'Gunung tertinggi di Indonesia yang puncaknya diselimuti salju abadi di Papua adalah...', ['Puncak Jaya (Carstensz Pyramid)', 'Gunung Kerinci', 'Gunung Semeru', 'Gunung Rinjani'], 0, 'Puncak Jaya di Pegunungan Sudirman Papua memiliki ketinggian sekitar 4.884 meter di atas permukaan laut.'],
-        ['Geografi & Transportasi', 'Samudra terluas di dunia yang berbatasan langsung dengan wilayah timur Indonesia adalah...', ['Samudra Pasifik', 'Samudra Hindia', 'Samudra Atlantik', 'Samudra Arktik'], 0, 'Samudra Pasifik merupakan samudra terluas dan terdalam di dunia.'],
-        ['Budaya Nusantara', 'Alat musik tradisional asal Jawa Barat yang terbuat dari bambu dan dimainkan dengan cara digoyangkan adalah...', ['Angklung', 'Sasando', 'Kolintang', 'Tifa'], 0, 'Angklung berasal dari Jawa Barat dan telah diakui UNESCO sebagai warisan budaya takbenda.'],
-        ['Budaya Nusantara', 'Tari Saman yang terkenal dengan gerakan tangan serempak berkecepatan tinggi berasal dari provinsi...', ['Aceh', 'Sumatra Barat', 'Riau', 'Sumatra Utara'], 0, 'Tari Saman merupakan tarian tradisional masyarakat Gayo di Provinsi Aceh.'],
-        ['Budaya Nusantara', 'Rumah adat Tongkonan yang memiliki atap melengkung menyerupai perahu berasal dari suku...', ['Toraja, Sulawesi Selatan', 'Minangkabau, Sumatra Barat', 'Dayak, Kalimantan Tengah', 'Asmat, Papua Selatan'], 0, 'Tongkonan adalah rumah adat tradisional masyarakat Toraja.'],
-        ['Budaya Nusantara', 'Permainan tradisional yang dimainkan dengan melompati kotak-kotak yang digambar di tanah menggunakan satu kaki disebut...', ['Engklek', 'Congklak', 'Gobak Sodor', 'Egrang'], 0, 'Engklek dimainkan dengan melompat menggunakan satu kaki pada petak-petak gambar di tanah.'],
-        ['Lembaga & ASEAN', 'Markas besar Sekretariat ASEAN berada di kota...', ['Jakarta, Indonesia', 'Kuala Lumpur, Malaysia', 'Bangkok, Thailand', 'Singapura'], 0, 'Sekretariat ASEAN berkedudukan di Jakarta Selatan, Indonesia.'],
-        ['Olahraga & Seni', 'Pesta olahraga terbesar negara-negara di kawasan Asia Tenggara yang diselenggarakan setiap dua tahun sekali disebut...', ['SEA Games', 'Asian Games', 'Olimpiade', 'Piala Thomas'], 0, 'SEA Games (Southeast Asian Games) diikuti negara-negara Asia Tenggara.'],
-        ['Sains Dasar', 'Proses pembuatan makanan pada tumbuhan hijau dengan bantuan cahaya matahari dan klorofil disebut...', ['Fotosintesis', 'Respirasi', 'Transpirasi', 'Fermentasi'], 0, 'Fotosintesis mengubah karbon dioksida dan air menjadi glukosa dan oksigen dengan bantuan cahaya matahari.'],
-        ['Sains Dasar', 'Planet terbesar dalam sistem Tata Surya kita adalah...', ['Jupiter', 'Saturnus', 'Uranus', 'Neptunus'], 0, 'Jupiter merupakan planet raksasa gas terbesar di Tata Surya.'],
-        ['Sains Dasar', 'Perubahan wujud benda dari gas langsung menjadi padat tanpa melalui fase cair disebut...', ['Mengkristal (deposisi)', 'Menyublim', 'Mengembun', 'Membeku'], 0, 'Contoh mengkristal adalah terbentuknya salju atau bunga es dari uap air.']
+        ['Simbol Negara', 'Jumlah bulu pada masing-masing sayap burung Garuda Pancasila yang melambangkan tanggal kemerdekaan Indonesia adalah...', ['17 helai', '8 helai', '19 helai', '45 helai'], 0, 'Sayap Garuda Pancasila berjumlah 17 helai pada tiap sisi, melambangkan tanggal 17 Agustus.', 'MUDAH'],
+        ['Simbol Negara', 'Hari Pendidikan Nasional (Hardiknas) diperingati setiap tanggal 2 Mei bertepatan dengan hari lahir tokoh pendidikan...', ['Ki Hajar Dewantara', 'R.A. Kartini', 'Dewi Sartika', 'Mohammad Syafei'], 0, 'Ki Hajar Dewantara lahir pada 2 Mei 1889 dan dijuluki Bapak Pendidikan Nasional.', 'MUDAH'],
+        ['Sejarah & Pahlawan', 'Kerajaan Hindu tertua di Indonesia yang berdiri sekitar abad ke-4 Masehi di Kalimantan Timur adalah...', ['Kerajaan Kutai', 'Kerajaan Tarumanegara', 'Kerajaan Sriwijaya', 'Kerajaan Majapahit'], 0, 'Kerajaan Kutai dengan raja terkenal Mulawarman meninggalkan prasasti Yupa di Kalimantan Timur.', 'MUDAH'],
+        ['Sejarah & Pahlawan', 'Proklamasi Kemerdekaan Indonesia dibacakan oleh Ir. Soekarno didampingi Drs. Moh. Hatta pada tanggal 17 Agustus 1945 di...', ['Jalan Pegangsaan Timur Nomor 56, Jakarta', 'Jalan Imam Bonjol Nomor 1, Jakarta', 'Lapangan Ikada, Jakarta', 'Rengasdengklok, Karawang'], 0, 'Proklamasi dibacakan di kediaman Ir. Soekarno, Jl. Pegangsaan Timur No. 56 Jakarta.', 'SEDANG'],
+        ['Sejarah & Pahlawan', 'Pahlawan nasional wanita dari Aceh yang gigih memimpin perlawanan rakyat melawan penjajah Belanda hingga gugur di Sumedang adalah...', ['Cut Nyak Dien', 'Martha Christina Tiahahu', 'R.A. Kartini', 'Nyi Ageng Serang'], 0, 'Cut Nyak Dien adalah pahlawan nasional asal Aceh yang berjuang bersama Teuku Umar.', 'MUDAH'],
+        ['Geografi & Transportasi', 'Jumlah provinsi di Negara Kesatuan Republik Indonesia saat ini adalah...', ['38 provinsi', '34 provinsi', '36 provinsi', '37 provinsi'], 0, 'Indonesia memiliki 38 provinsi setelah pemekaran di wilayah Papua.', 'MUDAH'],
+        ['Geografi & Transportasi', 'Selat yang memisahkan Pulau Jawa dan Pulau Sumatra adalah...', ['Selat Sunda', 'Selat Malaka', 'Selat Bali', 'Selat Makassar'], 0, 'Selat Sunda terletak di antara Pulau Jawa dan Pulau Sumatra.', 'MUDAH'],
+        ['Geografi & Transportasi', 'Bandara Internasional Soekarno-Hatta terletak di kota...', ['Tangerang, Banten', 'Bekasi, Jawa Barat', 'Bogor, Jawa Barat', 'Depok, Jawa Barat'], 0, 'Bandara Internasional Soekarno-Hatta berlokasi di Kota Tangerang, Provinsi Banten.', 'SEDANG'],
+        ['Geografi & Transportasi', 'Danau vulkanik terbesar di Indonesia yang berada di Provinsi Sumatra Utara dan memiliki Pulau Samosir di tengahnya adalah...', ['Danau Toba', 'Danau Singkarak', 'Danau Sentani', 'Danau Poso'], 0, 'Danau Toba di Sumatra Utara merupakan danau vulkanik terbesar di Indonesia dan Asia Tenggara.', 'MUDAH'],
+        ['Geografi & Transportasi', 'Gunung tertinggi di Indonesia yang puncaknya diselimuti salju abadi di Papua adalah...', ['Puncak Jaya (Carstensz Pyramid)', 'Gunung Kerinci', 'Gunung Semeru', 'Gunung Rinjani'], 0, 'Puncak Jaya di Pegunungan Sudirman Papua memiliki ketinggian sekitar 4.884 meter di atas permukaan laut.', 'SEDANG'],
+        ['Geografi & Transportasi', 'Samudra terluas di dunia yang berbatasan langsung dengan wilayah timur Indonesia adalah...', ['Samudra Pasifik', 'Samudra Hindia', 'Samudra Atlantik', 'Samudra Arktik'], 0, 'Samudra Pasifik merupakan samudra terluas dan terdalam di dunia.', 'MUDAH'],
+        ['Budaya Nusantara', 'Alat musik tradisional asal Jawa Barat yang terbuat dari bambu dan dimainkan dengan cara digoyangkan adalah...', ['Angklung', 'Sasando', 'Kolintang', 'Tifa'], 0, 'Angklung berasal dari Jawa Barat dan telah diakui UNESCO sebagai warisan budaya takbenda.', 'MUDAH'],
+        ['Budaya Nusantara', 'Tari Saman yang terkenal dengan gerakan tangan serempak berkecepatan tinggi berasal dari provinsi...', ['Aceh', 'Sumatra Barat', 'Riau', 'Sumatra Utara'], 0, 'Tari Saman merupakan tarian tradisional masyarakat Gayo di Provinsi Aceh.', 'MUDAH'],
+        ['Budaya Nusantara', 'Rumah adat Tongkonan yang memiliki atap melengkung menyerupai perahu berasal dari suku...', ['Toraja, Sulawesi Selatan', 'Minangkabau, Sumatra Barat', 'Dayak, Kalimantan Tengah', 'Asmat, Papua Selatan'], 0, 'Tongkonan adalah rumah adat tradisional masyarakat Toraja.', 'SEDANG'],
+        ['Budaya Nusantara', 'Permainan tradisional yang dimainkan dengan melompati kotak-kotak yang digambar di tanah menggunakan satu kaki disebut...', ['Engklek', 'Congklak', 'Gobak Sodor', 'Egrang'], 0, 'Engklek dimainkan dengan melompat menggunakan satu kaki pada petak-petak gambar di tanah.', 'MUDAH'],
+        ['Lembaga & ASEAN', 'Markas besar Sekretariat ASEAN berada di kota...', ['Jakarta, Indonesia', 'Kuala Lumpur, Malaysia', 'Bangkok, Thailand', 'Singapura'], 0, 'Sekretariat ASEAN berkedudukan di Jakarta Selatan, Indonesia.', 'SEDANG'],
+        ['Olahraga & Seni', 'Pesta olahraga terbesar negara-negara di kawasan Asia Tenggara yang diselenggarakan setiap dua tahun sekali disebut...', ['SEA Games', 'Asian Games', 'Olimpiade', 'Piala Thomas'], 0, 'SEA Games (Southeast Asian Games) diikuti negara-negara Asia Tenggara.', 'MUDAH'],
+        ['Sains Dasar', 'Proses pembuatan makanan pada tumbuhan hijau dengan bantuan cahaya matahari dan klorofil disebut...', ['Fotosintesis', 'Respirasi', 'Transpirasi', 'Fermentasi'], 0, 'Fotosintesis mengubah karbon dioksida dan air menjadi glukosa dan oksigen dengan bantuan cahaya matahari.', 'MUDAH'],
+        ['Sains Dasar', 'Planet terbesar dalam sistem Tata Surya kita adalah...', ['Jupiter', 'Saturnus', 'Uranus', 'Neptunus'], 0, 'Jupiter merupakan planet raksasa gas terbesar di Tata Surya.', 'MUDAH'],
+        ['Sains Dasar', 'Perubahan wujud benda dari gas langsung menjadi padat tanpa melalui fase cair disebut...', ['Mengkristal (deposisi)', 'Menyublim', 'Mengembun', 'Membeku'], 0, 'Contoh mengkristal adalah terbentuknya salju atau bunga es dari uap air.', 'SULIT']
       ];
 
       // -----------------------------------------------------------------------
       // C. OLIMPIADE IPS TINGKAT SD - Geografi, SDA, Budaya, Ekonomi, Sejarah
       // -----------------------------------------------------------------------
       const ipsSeeds = [
-        ['Letak & Kenampakan Alam', 'Secara astronomis, wilayah Indonesia terletak pada koordinat...', ['6° LU – 11° LS dan 95° BT – 141° BT', '6° LS – 11° LU dan 95° BB – 141° BB', '11° LU – 6° LS dan 90° BT – 145° BT', '0° LU – 15° LS dan 95° BT – 135° BT'], 0, 'Letak astronomis Indonesia berada di 6° LU – 11° LS dan 95° BT – 141° BT.'],
-        ['Flora, Fauna & SDA', 'Garis khayal yang memisahkan tipe fauna Indonesia bagian barat (Asiatis) dengan bagian tengah (Peralihan) adalah...', ['Garis Wallace', 'Garis Weber', 'Garis Khatulistiwa', 'Garis Bujur'], 0, 'Garis Wallace memisahkan fauna Asiatis dan Peralihan, sedangkan Garis Weber memisahkan Peralihan dan Australis.'],
-        ['Flora, Fauna & SDA', 'Pelestarian makhluk hidup di dalam habitat aslinya seperti Taman Nasional Ujung Kulon disebut pelestarian...', ['In situ', 'Ex situ', 'Reboisasi', 'Terasering'], 0, 'Pelestarian in situ dilakukan di habitat asli organisme tersebut.'],
-        ['Flora, Fauna & SDA', 'Penanaman kembali hutan yang gundul untuk mencegah banjir dan tanah longsor disebut...', ['Reboisasi', 'Abrasi', 'Erosi', 'Urbanisasi'], 0, 'Reboisasi adalah penghijauan kembali kawasan hutan yang telah ditebang atau gundul.'],
-        ['Keragaman Budaya', 'Rumah adat Honai yang berbentuk bulat dengan atap jerami untuk menahan udara dingin berasal dari masyarakat...', ['Papua Pegunungan', 'Kalimantan Barat', 'Nusa Tenggara Timur', 'Sulawesi Utara'], 0, 'Honai adalah rumah adat khas masyarakat pegunungan di Papua.'],
-        ['Interaksi & Kerja Sama', 'Syarat utama terjadinya interaksi sosial dalam masyarakat adalah adanya...', ['Kontak sosial dan komunikasi', 'Konflik dan persaingan', 'Urbanisasi dan modernisasi', 'Peraturan dan sanksi hukum'], 0, 'Menurut Soerjono Soekanto, interaksi sosial memerlukan kontak sosial dan komunikasi.'],
-        ['Interaksi & Kerja Sama', 'Lima negara pendiri ASEAN pada 8 Agustus 1967 di Bangkok adalah Indonesia, Malaysia, Thailand, Singapura, dan...', ['Filipina', 'Brunei Darussalam', 'Vietnam', 'Laos'], 0, 'Deklarasi Bangkok ditandatangani oleh perwakilan Indonesia, Malaysia, Thailand, Singapura, dan Filipina.'],
-        ['Kegiatan Ekonomi', 'Kegiatan menghasilkan atau menambah nilai guna suatu barang dan jasa disebut...', ['Produksi', 'Distribusi', 'Konsumsi', 'Promosi'], 0, 'Produksi adalah kegiatan menciptakan atau meningkatkan nilai guna barang/jasa.'],
-        ['Kegiatan Ekonomi', 'Kegiatan menyalurkan barang atau jasa dari produsen kepada konsumen disebut...', ['Distribusi', 'Produksi', 'Konsumsi', 'Investasi'], 0, 'Distribusi menjembatani hasil produksi agar sampai ke tangan konsumen.'],
-        ['Kegiatan Ekonomi', 'Badan usaha yang beranggotakan orang-seorang atau badan hukum dengan melandaskan kegiatannya berdasarkan prinsip kekeluargaan adalah...', ['Koperasi', 'Perseroan Terbatas', 'Persekutuan Komanditer', 'Firma'], 0, 'Koperasi merupakan soko guru perekonomian Indonesia yang berlandaskan asas kekeluargaan.'],
-        ['Sejarah Indonesia', 'Kerajaan maritim bercorak Buddha yang berpusat di Sumatra dan menguasai jalur perdagangan Selat Malaka adalah...', ['Kerajaan Sriwijaya', 'Kerajaan Singasari', 'Kerajaan Mataram Kuno', 'Kerajaan Kediri'], 0, 'Sriwijaya dikenal sebagai kerajaan maritim besar di Nusantara pada abad ke-7 hingga ke-11 M.'],
-        ['Sejarah Indonesia', 'Perlawanan rakyat Maluku terhadap monopoli perdagangan VOC pada tahun 1817 dipimpin oleh...', ['Kapitan Pattimura (Thomas Matulessy)', 'Sultan Hasanuddin', 'Pangeran Diponegoro', 'Tuanku Imam Bonjol'], 0, 'Kapitan Pattimura memimpin perlawanan rakyat Maluku merebut Benteng Duurstede di Saparua.'],
-        ['Sejarah Indonesia', 'Ketua Panitia Persiapan Kemerdekaan Indonesia (PPKI) yang dibentuk pada 7 Agustus 1945 adalah...', ['Ir. Soekarno', 'Dr. Radjiman Wedyodiningrat', 'Mr. Soepomo', 'Ki Hajar Dewantara'], 0, 'Ir. Soekarno menjabat sebagai Ketua PPKI dengan wakil Drs. Moh. Hatta.'],
-        ['Sejarah Indonesia', 'Perjanjian antara Indonesia dan Belanda pada tahun 1949 yang menghasilkan pengakuan kedaulatan Republik Indonesia Serikat adalah...', ['Konferensi Meja Bundar (KMB)', 'Perjanjian Linggarjati', 'Perjanjian Renville', 'Perjanjian Roem-Royen'], 0, 'Konferensi Meja Bundar (KMB) di Den Haag menghasilkan pengakuan kedaulatan pada 27 Desember 1949.']
+        ['Letak & Kenampakan Alam', 'Secara astronomis, wilayah Indonesia terletak pada koordinat...', ['6° LU – 11° LS dan 95° BT – 141° BT', '6° LS – 11° LU dan 95° BB – 141° BB', '11° LU – 6° LS dan 90° BT – 145° BT', '0° LU – 15° LS dan 95° BT – 135° BT'], 0, 'Letak astronomis Indonesia berada di 6° LU – 11° LS dan 95° BT – 141° BT.', 'SEDANG'],
+        ['Flora, Fauna & SDA', 'Garis khayal yang memisahkan tipe fauna Indonesia bagian barat (Asiatis) dengan bagian tengah (Peralihan) adalah...', ['Garis Wallace', 'Garis Weber', 'Garis Khatulistiwa', 'Garis Bujur'], 0, 'Garis Wallace memisahkan fauna Asiatis dan Peralihan, sedangkan Garis Weber memisahkan Peralihan dan Australis.', 'SEDANG'],
+        ['Flora, Fauna & SDA', 'Pelestarian makhluk hidup di dalam habitat aslinya seperti Taman Nasional Ujung Kulon disebut pelestarian...', ['In situ', 'Ex situ', 'Reboisasi', 'Terasering'], 0, 'Pelestarian in situ dilakukan di habitat asli organisme tersebut.', 'SULIT'],
+        ['Flora, Fauna & SDA', 'Penanaman kembali hutan yang gundul untuk mencegah banjir dan tanah longsor disebut...', ['Reboisasi', 'Abrasi', 'Erosi', 'Urbanisasi'], 0, 'Reboisasi adalah penghijauan kembali kawasan hutan yang telah ditebang atau gundul.', 'MUDAH'],
+        ['Keragaman Budaya', 'Rumah adat Honai yang berbentuk bulat dengan atap jerami untuk menahan udara dingin berasal dari masyarakat...', ['Papua Pegunungan', 'Kalimantan Barat', 'Nusa Tenggara Timur', 'Sulawesi Utara'], 0, 'Honai adalah rumah adat khas masyarakat pegunungan di Papua.', 'MUDAH'],
+        ['Interaksi & Kerja Sama', 'Syarat utama terjadinya interaksi sosial dalam masyarakat adalah adanya...', ['Kontak sosial dan komunikasi', 'Konflik dan persaingan', 'Urbanisasi dan modernisasi', 'Peraturan dan sanksi hukum'], 0, 'Menurut Soerjono Soekanto, interaksi sosial memerlukan kontak sosial dan komunikasi.', 'SEDANG'],
+        ['Interaksi & Kerja Sama', 'Lima negara pendiri ASEAN pada 8 Agustus 1967 di Bangkok adalah Indonesia, Malaysia, Thailand, Singapura, dan...', ['Filipina', 'Brunei Darussalam', 'Vietnam', 'Laos'], 0, 'Deklarasi Bangkok ditandatangani oleh perwakilan Indonesia, Malaysia, Thailand, Singapura, dan Filipina.', 'MUDAH'],
+        ['Kegiatan Ekonomi', 'Kegiatan menghasilkan atau menambah nilai guna suatu barang dan jasa disebut...', ['Produksi', 'Distribusi', 'Konsumsi', 'Promosi'], 0, 'Produksi adalah kegiatan menciptakan atau meningkatkan nilai guna barang/jasa.', 'MUDAH'],
+        ['Kegiatan Ekonomi', 'Kegiatan menyalurkan barang atau jasa dari produsen kepada konsumen disebut...', ['Distribusi', 'Produksi', 'Konsumsi', 'Investasi'], 0, 'Distribusi menjembatani hasil produksi agar sampai ke tangan konsumen.', 'MUDAH'],
+        ['Kegiatan Ekonomi', 'Badan usaha yang beranggotakan orang-seorang atau badan hukum dengan melandaskan kegiatannya berdasarkan prinsip kekeluargaan adalah...', ['Koperasi', 'Perseroan Terbatas', 'Persekutuan Komanditer', 'Firma'], 0, 'Koperasi merupakan soko guru perekonomian Indonesia yang berlandaskan asas kekeluargaan.', 'SEDANG'],
+        ['Sejarah Indonesia', 'Kerajaan maritim bercorak Buddha yang berpusat di Sumatra dan menguasai jalur perdagangan Selat Malaka adalah...', ['Kerajaan Sriwijaya', 'Kerajaan Singasari', 'Kerajaan Mataram Kuno', 'Kerajaan Kediri'], 0, 'Sriwijaya dikenal sebagai kerajaan maritim besar di Nusantara pada abad ke-7 hingga ke-11 M.', 'MUDAH'],
+        ['Sejarah Indonesia', 'Perlawanan rakyat Maluku terhadap monopoli perdagangan VOC pada tahun 1817 dipimpin oleh...', ['Kapitan Pattimura (Thomas Matulessy)', 'Sultan Hasanuddin', 'Pangeran Diponegoro', 'Tuanku Imam Bonjol'], 0, 'Kapitan Pattimura memimpin perlawanan rakyat Maluku merebut Benteng Duurstede di Saparua.', 'MUDAH'],
+        ['Sejarah Indonesia', 'Ketua Panitia Persiapan Kemerdekaan Indonesia (PPKI) yang dibentuk pada 7 Agustus 1945 adalah...', ['Ir. Soekarno', 'Dr. Radjiman Wedyodiningrat', 'Mr. Soepomo', 'Ki Hajar Dewantara'], 0, 'Ir. Soekarno menjabat sebagai Ketua PPKI dengan wakil Drs. Moh. Hatta.', 'SULIT'],
+        ['Sejarah Indonesia', 'Perjanjian antara Indonesia dan Belanda pada tahun 1949 yang menghasilkan pengakuan kedaulatan Republik Indonesia Serikat adalah...', ['Konferensi Meja Bundar (KMB)', 'Perjanjian Linggarjati', 'Perjanjian Renville', 'Perjanjian Roem-Royen'], 0, 'Konferensi Meja Bundar (KMB) di Den Haag menghasilkan pengakuan kedaulatan pada 27 Desember 1949.', 'SULIT']
       ];
 
       // -----------------------------------------------------------------------
       // D. OLIMPIADE PAI TINGKAT SD - Tajwid, Surah/Hadis, Akidah, Fikih, Akhlak, Sejarah
       // -----------------------------------------------------------------------
       const paiSeeds = [
-        ['Tajwid Dasar', 'Apabila nun sukun atau tanwin bertemu dengan huruf ba (ب), maka hukum bacaan tajwidnya adalah...', ['Iqlab', 'Izhar Halqi', 'Idgham Bighunnah', 'Ikhfa Haqiqi'], 0, 'Iqlab berarti membalikkan bunyi nun sukun/tanwin menjadi mim ketika bertemu huruf ba.'],
-        ['Tajwid Dasar', 'Huruf-huruf Qalqalah yang memantul apabila berharakat sukun tergabung dalam kalimat...', ['قُطْبُ جَدٍّ (Qaf, Tha, Ba, Jim, Dal)', 'يَرْمَلُوْنَ (Ya, Ra, Mim, Lam, Waw, Nun)', 'حُرُوْفُ الْحَلْقِ (Hamzah, Ha, Kha, Ain, Ghain, Ha)', 'فَحَثَّهُ شَخْصٌ سَكَتْ'], 0, 'Lima huruf qalqalah adalah ق ط ب ج د (Qaf, Tha, Ba, Jim, Dal).'],
-        ['Surah & Hadis', 'Pesan pokok Q.S. Al-Hujurat ayat 13 mengajarkan bahwa Allah menciptakan manusia bersuku-suku dan berbangsa-bangsa agar...', ['Saling mengenal (lita’arafu) dan bertakwa', 'Saling membanggakan keturunan', 'Menguasai bangsa lain', 'Memisahkan diri dari perbedaan'], 0, 'Kemuliaan manusia di sisi Allah dinilai dari ketakwaannya, bukan suku atau status sosialnya.'],
-        ['Surah & Hadis', 'Surah Al-Ma’un mengajarkan agar umat Islam peduli kepada anak yatim dan fakir miskin serta tidak lalai dalam melaksanakan...', ['Salat', 'Puasa sunah', 'Iktikaf', 'Haji'], 0, 'Q.S. Al-Ma’un mencela orang yang mendustakan agama, yakni yang menghardik anak yatim, enggan memberi makan orang miskin, dan lalai salatnya.'],
-        ['Akidah & Rukun', 'Rukun Iman yang kelima adalah beriman kepada...', ['Hari Akhir (Hari Kiamat)', 'Kitab-kitab Allah', 'Rasul-rasul Allah', 'Qada dan Qadar'], 0, 'Urutan Rukun Iman: Allah, Malaikat, Kitab, Rasul, Hari Akhir, serta Qada dan Qadar.'],
-        ['Akidah & Rukun', 'Hari dibangkitkannya seluruh manusia dari alam kubur pada hari kiamat disebut...', ['Yaumul Ba’ats', 'Yaumul Mizan', 'Yaumul Hisab', 'Yaumul Mahsyar'], 0, 'Yaumul Ba’ats adalah hari kebangkitan manusia dari kubur.'],
-        ['Thaharah & Fikih', 'Apabila tidak ditemukan air untuk berwudu atau dalam keadaan sakit yang tidak boleh terkena air, bersuci dapat diganti dengan...', ['Tayamum menggunakan debu yang suci', 'Mandi wajib dengan air laut', 'Istinja menggunakan batu', 'Membasuh muka dengan air mawar'], 0, 'Tayamum adalah keringanan (rukhsah) bersuci menggunakan debu suci.'],
-        ['Thaharah & Fikih', 'Golongan orang yang baru masuk Islam dan masih lemah imannya sehingga berhak menerima zakat disebut...', ['Muallaf', 'Gharim', 'Riqab', 'Ibnu Sabil'], 0, 'Muallaf termasuk dalam 8 asnaf penerima zakat sebagaimana Q.S. At-Taubah ayat 60.'],
-        ['Thaharah & Fikih', 'Salat sunah yang dikerjakan pada waktu pagi hari sejak matahari naik sepenggalah hingga menjelang waktu Zuhur adalah...', ['Salat Duha', 'Salat Tahajud', 'Salat Witir', 'Salat Rawatib'], 0, 'Salat Duha dilaksanakan pada pagi hari dengan minimal 2 rakaat.'],
-        ['Akhlak Terpuji', 'Perbuatan memperlihatkan amal ibadah agar dipuji atau dilihat orang lain termasuk penyakit hati yang disebut...', ['Riya', 'Qanaah', 'Tawadhu', 'Istiqamah'], 0, 'Riya merusak keikhlasan amal karena mengharap pujian manusia selain Allah.'],
-        ['Akhlak Terpuji', 'Sikap merasa cukup dan bersyukur atas nikmat yang diberikan Allah SWT disertai usaha yang halal disebut...', ['Qanaah', 'Takabur', 'Hasad', 'Ghibah'], 0, 'Qanaah membuat hati tenang dan terhindar dari sifat serakah.'],
-        ['Khulafaur Rasyidin', 'Empat sahabat utama penerus kepemimpinan Rasulullah SAW setelah wafat disebut...', ['Khulafaur Rasyidin', 'As-Sabiqunal Awwalun', 'Ahlul Bait', 'Kaum Muhajirin'], 0, 'Khulafaur Rasyidin terdiri atas Abu Bakar Ash-Shiddiq, Umar bin Khattab, Utsman bin Affan, dan Ali bin Abi Thalib.'],
-        ['Sifat Allah & Rasul', 'Sifat wajib bagi Rasul yang berarti dapat dipercaya dalam menyampaikan wahyu adalah...', ['Amanah', 'Siddiq', 'Tabligh', 'Fathanah'], 0, 'Empat sifat wajib Rasul: Siddiq (jujur), Amanah (dapat dipercaya), Tabligh (menyampaikan), Fathanah (cerdas).'],
-        ['Sifat Allah & Rasul', 'Sifat wajib Allah SWT yang berarti Maha Mengetahui segala sesuatu adalah...', ['’Ilmun', 'Qudrat', 'Iradat', 'Hayat'], 0, 'Sifat wajib Allah ’Ilmun berarti Maha Mengetahui, lawannya adalah Jahlun (bodoh).'],
-        ['25 Nabi dan Rasul', 'Lima Rasul yang memiliki keteguhan hati dan kesabaran luar biasa dalam berdakwah dikenal dengan gelar...', ['Ulul Azmi', 'Khalilullah', 'Kalimullah', 'Zabihullah'], 0, 'Rasul Ulul Azmi adalah Nabi Nuh, Ibrahim, Musa, Isa, dan Muhammad SAW.']
+        ['Tajwid Dasar', 'Apabila nun sukun atau tanwin bertemu dengan huruf ba (ب), maka hukum bacaan tajwidnya adalah...', ['Iqlab', 'Izhar Halqi', 'Idgham Bighunnah', 'Ikhfa Haqiqi'], 0, 'Iqlab berarti membalikkan bunyi nun sukun/tanwin menjadi mim ketika bertemu huruf ba.', 'SEDANG'],
+        ['Tajwid Dasar', 'Huruf-huruf Qalqalah yang memantul apabila berharakat sukun tergabung dalam kalimat...', ['قُطْبُ جَدٍّ (Qaf, Tha, Ba, Jim, Dal)', 'يَرْمَلُوْنَ (Ya, Ra, Mim, Lam, Waw, Nun)', 'حُرُوْفُ الْحَلْقِ (Hamzah, Ha, Kha, Ain, Ghain, Ha)', 'فَحَثَّهُ شَخْصٌ سَكَتْ'], 0, 'Lima huruf qalqalah adalah ق ط ب ج د (Qaf, Tha, Ba, Jim, Dal).', 'MUDAH'],
+        ['Surah & Hadis', 'Pesan pokok Q.S. Al-Hujurat ayat 13 mengajarkan bahwa Allah menciptakan manusia bersuku-suku dan berbangsa-bangsa agar...', ['Saling mengenal (lita’arafu) dan bertakwa', 'Saling membanggakan keturunan', 'Menguasai bangsa lain', 'Memisahkan diri dari perbedaan'], 0, 'Kemuliaan manusia di sisi Allah dinilai dari ketakwaannya, bukan suku atau status sosialnya.', 'SEDANG'],
+        ['Surah & Hadis', 'Surah Al-Ma’un mengajarkan agar umat Islam peduli kepada anak yatim dan fakir miskin serta tidak lalai dalam melaksanakan...', ['Salat', 'Puasa sunah', 'Iktikaf', 'Haji'], 0, 'Q.S. Al-Ma’un mencela orang yang mendustakan agama, yakni yang menghardik anak yatim, enggan memberi makan orang miskin, dan lalai salatnya.', 'MUDAH'],
+        ['Akidah & Rukun', 'Rukun Iman yang kelima adalah beriman kepada...', ['Hari Akhir (Hari Kiamat)', 'Kitab-kitab Allah', 'Rasul-rasul Allah', 'Qada dan Qadar'], 0, 'Urutan Rukun Iman: Allah, Malaikat, Kitab, Rasul, Hari Akhir, serta Qada dan Qadar.', 'MUDAH'],
+        ['Akidah & Rukun', 'Hari dibangkitkannya seluruh manusia dari alam kubur pada hari kiamat disebut...', ['Yaumul Ba’ats', 'Yaumul Mizan', 'Yaumul Hisab', 'Yaumul Mahsyar'], 0, 'Yaumul Ba’ats adalah hari kebangkitan manusia dari kubur.', 'SULIT'],
+        ['Thaharah & Fikih', 'Apabila tidak ditemukan air untuk berwudu atau dalam keadaan sakit yang tidak boleh terkena air, bersuci dapat diganti dengan...', ['Tayamum menggunakan debu yang suci', 'Mandi wajib dengan air laut', 'Istinja menggunakan batu', 'Membasuh muka dengan air mawar'], 0, 'Tayamum adalah keringanan (rukhsah) bersuci menggunakan debu suci.', 'MUDAH'],
+        ['Thaharah & Fikih', 'Golongan orang yang baru masuk Islam dan masih lemah imannya sehingga berhak menerima zakat disebut...', ['Muallaf', 'Gharim', 'Riqab', 'Ibnu Sabil'], 0, 'Muallaf termasuk dalam 8 asnaf penerima zakat sebagaimana Q.S. At-Taubah ayat 60.', 'SULIT'],
+        ['Thaharah & Fikih', 'Salat sunah yang dikerjakan pada waktu pagi hari sejak matahari naik sepenggalah hingga menjelang waktu Zuhur adalah...', ['Salat Duha', 'Salat Tahajud', 'Salat Witir', 'Salat Rawatib'], 0, 'Salat Duha dilaksanakan pada pagi hari dengan minimal 2 rakaat.', 'MUDAH'],
+        ['Akhlak Terpuji', 'Perbuatan memperlihatkan amal ibadah agar dipuji atau dilihat orang lain termasuk penyakit hati yang disebut...', ['Riya', 'Qanaah', 'Tawadhu', 'Istiqamah'], 0, 'Riya merusak keikhlasan amal karena mengharap pujian manusia selain Allah.', 'SEDANG'],
+        ['Akhlak Terpuji', 'Sikap merasa cukup dan bersyukur atas nikmat yang diberikan Allah SWT disertai usaha yang halal disebut...', ['Qanaah', 'Takabur', 'Hasad', 'Ghibah'], 0, 'Qanaah membuat hati tenang dan terhindar dari sifat serakah.', 'SEDANG'],
+        ['Khulafaur Rasyidin', 'Empat sahabat utama penerus kepemimpinan Rasulullah SAW setelah wafat disebut...', ['Khulafaur Rasyidin', 'As-Sabiqunal Awwalun', 'Ahlul Bait', 'Kaum Muhajirin'], 0, 'Khulafaur Rasyidin terdiri atas Abu Bakar Ash-Shiddiq, Umar bin Khattab, Utsman bin Affan, dan Ali bin Abi Thalib.', 'MUDAH'],
+        ['Sifat Allah & Rasul', 'Sifat wajib bagi Rasul yang berarti dapat dipercaya dalam menyampaikan wahyu adalah...', ['Amanah', 'Siddiq', 'Tabligh', 'Fathanah'], 0, 'Empat sifat wajib Rasul: Siddiq (jujur), Amanah (dapat dipercaya), Tabligh (menyampaikan), Fathanah (cerdas).', 'MUDAH'],
+        ['Sifat Allah & Rasul', 'Sifat wajib Allah SWT yang berarti Maha Mengetahui segala sesuatu adalah...', ['’Ilmun', 'Qudrat', 'Iradat', 'Hayat'], 0, 'Sifat wajib Allah ’Ilmun berarti Maha Mengetahui, lawannya adalah Jahlun (bodoh).', 'SEDANG'],
+        ['25 Nabi dan Rasul', 'Lima Rasul yang memiliki keteguhan hati dan kesabaran luar biasa dalam berdakwah dikenal dengan gelar...', ['Ulul Azmi', 'Khalilullah', 'Kalimullah', 'Zabihullah'], 0, 'Rasul Ulul Azmi adalah Nabi Nuh, Ibrahim, Musa, Isa, dan Muhammad SAW.', 'MUDAH']
       ];
 
       // Tambahkan seluruh soal dasar yang unik
@@ -387,7 +434,7 @@
       ];
 
       categoryGroups.forEach(g => {
-        g.seeds.forEach(s => addQ(g.code, s[0], s[1], s[2], s[3], s[4]));
+        g.seeds.forEach(s => addQ(g.code, s[0], s[1], s[2], s[3], s[4], s[5] || 'MUDAH'));
       });
 
       // Pengayaan soal faktual unik tanpa pengulangan kalimat soal
@@ -410,27 +457,32 @@
         const d2 = provinsiIbuKota[(i + 13) % provinsiIbuKota.length][1];
         const d3 = provinsiIbuKota[(i + 21) % provinsiIbuKota.length][1];
         if (i % 2 === 0) {
-          addQ('UMUM', 'Geografi & Transportasi', `Ibu kota dari Provinsi ${prov} adalah...`, [kota, d1, d2, d3], 0, `${kota} merupakan pusat pemerintahan dan ibu kota Provinsi ${prov}.`);
+          addQ('UMUM', 'Geografi & Transportasi', `Ibu kota dari Provinsi ${prov} adalah...`, [kota, d1, d2, d3], 0, `${kota} merupakan pusat pemerintahan dan ibu kota Provinsi ${prov}.`, 'MUDAH');
         } else {
-          addQ('IPS', 'Letak & Kenampakan Alam', `Provinsi ${prov} memiliki pusat ibu kota pemerintahan di kota...`, [kota, d2, d3, d1], 0, `Secara administratif, ibu kota Provinsi ${prov} terletak di ${kota}.`);
+          addQ('IPS', 'Letak & Kenampakan Alam', `Provinsi ${prov} memiliki pusat ibu kota pemerintahan di kota...`, [kota, d2, d3, d1], 0, `Secara administratif, ibu kota Provinsi ${prov} terletak di ${kota}.`, 'MUDAH');
         }
       });
 
       const pasalUUD = [
         ['Pasal 1 Ayat (3)', 'Negara Indonesia adalah negara hukum', 'Negara Indonesia adalah negara serikat', 'Kedaulatan berada di tangan Presiden', 'Bahasa negara ialah bahasa daerah'],
+        ['Pasal 3 Ayat (1)', 'Majelis Permusyawaratan Rakyat berwenang mengubah dan menetapkan Undang-Undang Dasar', 'Majelis Permusyawaratan Rakyat adalah lembaga tertinggi negara', 'Presiden dipilih langsung oleh MPR setiap lima tahun', 'Mahkamah Agung berwenang menguji undang-undang terhadap UUD'],
+        ['Pasal 7 (Amandemen Pertama)', 'Presiden dan Wakil Presiden memegang jabatan selama lima tahun, dan sesudahnya dapat dipilih kembali dalam jabatan yang sama, hanya untuk satu kali masa jabatan', 'Presiden dan Wakil Presiden dapat dipilih kembali tanpa batas periode', 'Presiden menjabat seumur hidup atas ketetapan MPR', 'Masa jabatan Presiden adalah empat tahun dan dapat dipilih tiga kali'],
+        ['Pasal 24C Ayat (1)', 'Mahkamah Konstitusi berwenang mengadili pada tingkat pertama dan terakhir yang putusannya bersifat final untuk menguji undang-undang terhadap Undang-Undang Dasar', 'Mahkamah Agung berwenang memutus sengketa hasil pemilihan umum', 'Komisi Yudisial berwenang memutus pembubaran partai politik', 'Dewan Perwakilan Daerah berwenang memutus sengketa kewenangan lembaga negara'],
         ['Pasal 27 Ayat (1)', 'Segala warga negara bersamaan kedudukannya di dalam hukum dan pemerintahan', 'Setiap warga negara wajib mengikuti wajib militer', 'Presiden memegang kekuasaan membentuk undang-undang', 'Cabang-cabang produksi dikuasai oleh swasta'],
         ['Pasal 28E Ayat (1)', 'Setiap orang bebas memeluk agama dan beribadat menurut agamanya', 'Setiap warga negara berhak mendapat gelar kebangsawanan', 'Pemilihan umum dilaksanakan setiap sepuluh tahun', 'Lambang negara ialah Garuda Pancasila'],
         ['Pasal 29 Ayat (2)', 'Negara menjamin kemerdekaan tiap-tiap penduduk untuk memeluk agamanya masing-masing', 'Negara mewajibkan satu budaya seragam', 'Bendera negara ialah Sang Merah Putih', 'Lagu kebangsaan ialah Indonesia Raya'],
+        ['Pasal 30 Ayat (1)', 'Tiap-tiap warga negara berhak dan wajib ikut serta dalam usaha pertahanan dan keamanan negara', 'Pertahanan negara hanya menjadi tanggung jawab TNI tanpa keterlibatan warga negara', 'Kepolisian Negara bertugas sebagai kekuatan utama pertahanan teritorial luar negeri', 'Setiap warga negara berhak membentuk pasukan bersenjata mandiri'],
         ['Pasal 31 Ayat (1)', 'Setiap warga negara berhak mendapat pendidikan', 'Setiap warga negara berhak memiliki senjata', 'Bumi dan air dikuasai oleh investor asing', 'Dewan Perwakilan Rakyat dipilih oleh Presiden'],
         ['Pasal 33 Ayat (1)', 'Perekonomian disusun sebagai usaha bersama berdasar atas asas kekeluargaan', 'Perekonomian disusun berdasarkan persaingan bebas mutlak', 'Fakir miskin dikelola oleh perusahaan swasta', 'Pajak ditetapkan tanpa undang-undang'],
         ['Pasal 34 Ayat (1)', 'Fakir miskin dan anak-anak yang terlantar dipelihara oleh negara', 'Negara membebaskan seluruh pungutan pajak', 'Setiap daerah berhak mencetak mata uang sendiri', 'Presiden berhak membubarkan DPR sewaktu-waktu'],
         ['Pasal 35', 'Bendera Negara Indonesia ialah Sang Merah Putih', 'Bahasa Negara ialah Bahasa Indonesia', 'Lagu Kebangsaan ialah Indonesia Raya', 'Lambang Negara ialah Garuda Pancasila'],
         ['Pasal 36A', 'Lambang Negara ialah Garuda Pancasila dengan semboyan Bhinneka Tunggal Ika', 'Bendera Negara ialah Sang Merah Putih', 'Bahasa Negara ialah Bahasa Indonesia', 'Lagu Kebangsaan ialah Indonesia Raya'],
-        ['Pasal 36B', 'Lagu Kebangsaan ialah Indonesia Raya', 'Lambang Negara ialah Garuda Pancasila', 'Bendera Negara ialah Sang Merah Putih', 'Bahasa Negara ialah Bahasa Indonesia']
+        ['Pasal 36B', 'Lagu Kebangsaan ialah Indonesia Raya', 'Lambang Negara ialah Garuda Pancasila', 'Bendera Negara ialah Sang Merah Putih', 'Bahasa Negara ialah Bahasa Indonesia'],
+        ['Pasal 37 Ayat (5)', 'Khusus mengenai bentuk Negara Kesatuan Republik Indonesia tidak dapat dilakukan perubahan', 'Bentuk Negara Kesatuan dapat diubah melalui referendum nasional', 'Pembukaan UUD 1945 dapat diubah oleh Presiden bersama DPR', 'Perubahan UUD cukup disetujui oleh seperempat anggota MPR']
       ];
 
       pasalUUD.forEach(p => {
-        addQ('TWK', 'Empat Konsensus', `Ketentuan pokok yang diatur dalam ${p[0]} UUD NRI Tahun 1945 adalah...`, [p[1], p[2], p[3], p[4]], 0, `${p[0]} UUD NRI Tahun 1945 menegaskan bahwa: "${p[1]}".`);
+        addQ('TWK', 'Empat Pilar & UUD 1945 (Amandemen)', `Ketentuan pokok yang diatur dalam ${p[0]} UUD NRI Tahun 1945 (setelah amandemen 1999–2002) adalah...`, [p[1], p[2], p[3], p[4]], 0, `${p[0]} UUD NRI Tahun 1945 menegaskan bahwa: "${p[1]}".`, 'SEDANG');
       });
 
       const nabi25 = [
@@ -465,7 +517,7 @@
         const d1 = nabi25[(idx + 4) % nabi25.length][0];
         const d2 = nabi25[(idx + 9) % nabi25.length][0];
         const d3 = nabi25[(idx + 15) % nabi25.length][0];
-        addQ('PAI', '25 Nabi dan Rasul', `Siapakah Rasul Allah yang dikenal dalam sejarah sebagai ${n[1]}?`, [n[0], d1, d2, d3], 0, `${n[0]} adalah ${n[1]}.`);
+        addQ('PAI', '25 Nabi dan Rasul', `Siapakah Rasul Allah yang dikenal dalam sejarah sebagai ${n[1]}?`, [n[0], d1, d2, d3], 0, `${n[0]} adalah ${n[1]}.`, 'SEDANG');
       });
 
       const asmaulHusna = [
@@ -489,7 +541,7 @@
         const d1 = asmaulHusna[(i + 7) % asmaulHusna.length][1];
         const d2 = asmaulHusna[(i + 17) % asmaulHusna.length][1];
         const d3 = asmaulHusna[(i + 29) % asmaulHusna.length][1];
-        addQ('PAI', 'Akidah & Rukun', `Arti dari Asmaul Husna "${ah[0]}" adalah...`, [ah[1], d1, d2, d3], 0, `${ah[0]} berarti Allah ${ah[1]}.`);
+        addQ('PAI', 'Akidah & Rukun', `Arti dari Asmaul Husna "${ah[0]}" adalah...`, [ah[1], d1, d2, d3], 0, `${ah[0]} berarti Allah ${ah[1]}.`, 'MUDAH');
       });
 
       return bank;
@@ -546,11 +598,55 @@
     }
 
     const TOPIC_GUIDELINES = {
-      TWK: 'Tes Wawasan Kebangsaan (TWK) untuk latihan CPNS tingkat dasar-menengah yang menekankan penalaran situasi/kasus dan konsep dasar: Nasionalisme (persatuan, kepentingan nasional, sikap kebangsaan), Integritas (kejujuran, konsistensi, tanggung jawab, anti-penyimpangan, etika publik), Bela Negara (kesadaran berbangsa/bernegara, pengamalan nilai dasar bela negara dalam kehidupan sehari-hari/profesi), Empat Konsensus Kebangsaan (Pancasila: sejarah perumusan, nilai tiap sila, dan penerapan kontekstual; UUD 1945: pembukaan, hak-kewajiban warga negara, pasal pokok, dan sistem ketatanegaraan dasar; NKRI: prinsip negara kesatuan, wawasan nusantara, dan keutuhan wilayah; Bhinneka Tunggal Ika: keberagaman, toleransi, dan harmoni sosial), serta Bahasa Indonesia (kaidah ejaan, kata baku, kalimat efektif, makna istilah, dan pemahaman teks).',
+      TWK: 'Tes Wawasan Kebangsaan (TWK) untuk latihan CPNS: Nasionalisme (persatuan, kepentingan nasional, sikap kebangsaan), Integritas (kejujuran, konsistensi, tanggung jawab, anti-penyimpangan, etika public, anti-korupsi), Bela Negara (kesadaran berbangsa/bernegara, pengamalan nilai dasar bela negara dalam kehidupan sehari-hari/profesi), Pengetahuan tentang Empat Pilar Kebangsaan (Pancasila: sejarah perumusan, nilai tiap sila, dan penerapan kontekstual; UUD NRI Tahun 1945: WAJIB merujuk naskah UUD 1945 setelah empat kali perubahan/amandemen 1999–2002 BUKAN naskah asli sebelum amandemen, serta fokus pada pasal-pasal yang sering diujikan yakni Pasal 1 [bentuk negara & kedaulatan], Pasal 2–3 [MPR], Pasal 4–17 [Presiden & kementerian], Pasal 24–24C [kekuasaan kehakiman: MA, MK, KY], Pasal 27 [kesamaan hukum & bela negara], Pasal 28 & 28A–28J [HAM], Pasal 29 [agama], Pasal 30 [pertahanan & keamanan], Pasal 31 [pendidikan], Pasal 33 [perekonomian nasional], Pasal 34 [fakir miskin & anak terlantar], Pasal 35–36B [bendera, bahasa, lambang, lagu kebangsaan], dan Pasal 37 [perubahan UUD]; NKRI: prinsip negara kesatuan, wawasan nusantara, dan keutuhan wilayah; fungsi lembaga negara; hak dan kewajiban warga negara; Bhinneka Tunggal Ika: keberagaman, toleransi, dan harmoni sosial), serta Bahasa Indonesia (kaidah ejaan, kata baku, kalimat efektif, makna istilah, dan pemahaman teks).',
       UMUM: 'Pengetahuan Umum tingkat siswa SD: Simbol negara (Garuda Pancasila, bendera, lagu kebangsaan & lagu wajib) dan hari besar nasional, sejarah perjuangan & pahlawan nasional, geografi Indonesia (ibu kota provinsi, pulau, gunung, sungai, danau, bentang alam, serta bandara, pelabuhan, stasiun & sarana transportasi pendukung) dan pengenalan benua/samudra dasar, budaya Nusantara (suku, bahasa daerah, rumah adat, pakaian adat, tarian, alat musik, tradisi, kuliner & permainan daerah), lembaga negara/pemerintahan dasar & ASEAN, olahraga & seni dasar, perkembangan teknologi/transportasi/komunikasi sederhana, serta sains dasar (makhluk hidup, energi, gaya, benda, cuaca, tata surya) dan pelestarian lingkungan.',
       IPS: 'Cerdas Cermat IPS tingkat siswa SD: Letak geografis & astronomis Indonesia, kenampakan alam daratan dan perairan, keragaman flora-fauna, sumber daya alam & pelestarian lingkungan (serta pengenalan bencana alam), keragaman budaya Nusantara (suku, bahasa, adat, seni, tradisi) dan sikap toleransi, interaksi sosial & kerja sama (lokal, ASEAN, dan antarnegara secara dasar), kegiatan ekonomi (produksi, distribusi, konsumsi, jenis usaha masyarakat, ekonomi kreatif, serta perkembangan uang/transportasi), dan sejarah Indonesia (kerajaan Nusantara, masa perjuangan & tokoh pahlawan, proklamasi, hingga upaya mempertahankan kemerdekaan).',
       PAI: 'Cerdas Cermat Pendidikan Agama Islam (PAI) tingkat siswa SD: Hukum tajwid dasar, surah pendek pilihan & hadis pendek tentang sikap sehari-hari, Asmaul Husna dan keteladanannya, Rukun Iman & Rukun Islam, tata cara bersuci (thaharah: wudu, tayamum, istinja), ketentuan salat fardu & salat sunah, puasa Ramadan, zakat & sedekah, akhlak terpuji serta menghindari akhlak tercela, kisah Khulafaur Rasyidin, sifat wajib dan mustahil Allah, sifat wajib dan mustahil Rasul, dan kisah keteladanan 25 Nabi & Rasul.',
-      CAMPURAN: 'Campuran seimbang dari TWK persiapan CPNS (penalaran kasus & konsep dasar) serta Pengetahuan Umum, IPS, dan PAI tingkat siswa SD sesuai seluruh ruang lingkup materi.'
+      CAMPURAN: 'Campuran seimbang dari TWK persiapan CPNS serta Pengetahuan Umum, IPS, dan PAI tingkat siswa SD sesuai seluruh ruang lingkup materi.'
+    };
+
+    const QUESTION_DIFFICULTIES = {
+      MUDAH: {
+        label: 'Mudah (Dasar & Fundamental)',
+        short: 'Mudah',
+        promptRule: `- Level = MUDAH (Dasar & Fundamental):
+  - Fokus: Konsep inti, definisi dasar, dan fakta umum yang paling sering ditemui (Level kognitif C1-C2: Mengingat & Memahami).
+  - Gaya Bahasa: Kalimat tunggal, singkat, lugas, dan langsung ke inti pertanyaan (maksimal 15-20 kata).
+  - Pengecoh (Distractor): Gunakan kategori yang sama (homogen), tetapi perbedaannya masih cukup jelas bagi peserta yang menguasai dasar materi.`
+      },
+      SEDANG: {
+        label: 'Sedang (Aplikasi & Analisis Ringan)',
+        short: 'Sedang',
+        promptRule: `- Level = SEDANG (Aplikasi & Analisis Ringan):
+  - Fokus: Penerapan konsep dalam contoh nyata, hubungan sebab-akibat, atau membedakan dua konsep yang mirip (Level kognitif C3: Menerapkan).
+  - Gaya Bahasa: Gunakan studi kasus singkat atau ilustrasi 1-2 kalimat sebelum pertanyaan.
+  - Pengecoh (Distractor): Gunakan kesalahan konsep umum (miskonsepsi) atau istilah yang sangat mirip sehingga peserta harus berpikir dua kali untuk membedakannya.`
+      },
+      SULIT: {
+        label: 'Sulit (Analisis Mendalam & HOTS)',
+        short: 'Sulit',
+        promptRule: `- Level = SULIT (Analisis Mendalam & HOTS):
+  - Fokus: Pemecahan masalah, kombinasi dua konsep dasar sekaligus, atau pengecualian aturan (Level kognitif C4: Menganalisis).
+  - Gaya Bahasa: Sajikan stimulus/kondisi tertentu yang menuntut peserta menyimpulkan jawabannya, bukan sekadar menghafal.
+  - Pengecoh (Distractor): Semua opsi harus terlihat sangat meyakinkan dan benar secara parsial, namun hanya satu yang paling tepat menjawab seluruh kondisi pada soal.`
+      },
+      CAMPURAN: {
+        label: 'Campuran (Mudah, Sedang & Sulit)',
+        short: 'Campuran',
+        promptRule: `Kombinasikan secara proporsional ketiga level berikut (sekitar 35% MUDAH, 40% SEDANG, 25% SULIT):
+- Jika Level = MUDAH (Dasar & Fundamental):
+  - Fokus: Konsep inti, definisi dasar, dan fakta umum yang paling sering ditemui (Level kognitif C1-C2: Mengingat & Memahami).
+  - Gaya Bahasa: Kalimat tunggal, singkat, lugas, dan langsung ke inti pertanyaan (maksimal 15-20 kata).
+  - Pengecoh (Distractor): Gunakan kategori yang sama (homogen), tetapi perbedaannya masih cukup jelas bagi peserta yang menguasai dasar materi.
+- Jika Level = SEDANG (Aplikasi & Analisis Ringan):
+  - Fokus: Penerapan konsep dalam contoh nyata, hubungan sebab-akibat, atau membedakan dua konsep yang mirip (Level kognitif C3: Menerapkan).
+  - Gaya Bahasa: Gunakan studi kasus singkat atau ilustrasi 1-2 kalimat sebelum pertanyaan.
+  - Pengecoh (Distractor): Gunakan kesalahan konsep umum (miskonsepsi) atau istilah yang sangat mirip sehingga peserta harus berpikir dua kali untuk membedakannya.
+- Jika Level = SULIT (Analisis Mendalam & HOTS):
+  - Fokus: Pemecahan masalah, kombinasi dua konsep dasar sekaligus, atau pengecualian aturan (Level kognitif C4: Menganalisis).
+  - Gaya Bahasa: Sajikan stimulus/kondisi tertentu yang menuntut peserta menyimpulkan jawabannya, bukan sekadar menghafal.
+  - Pengecoh (Distractor): Semua opsi harus terlihat sangat meyakinkan dan benar secara parsial, namun hanya satu yang paling tepat menjawab seluruh kondisi pada soal.`
+      }
     };
 
     async function fetchWithRetry(url, options, retries = 2) {
@@ -562,34 +658,39 @@
           return await res.json();
         } catch (err) {
           if (attempt === retries) throw err;
-          await new Promise(r => setTimeout(r, delay));
+          await new Promise(resolve => setTimeout(resolve, delay));
           delay *= 2;
         }
       }
     }
 
-    async function generateAIQuestions(category, count) {
+    async function generateAIQuestions(category, count, difficulty = 'CAMPURAN') {
       const apiUrl = '/api/generate-questions';
       const recentQuestions = loadUsedQuestionTexts().slice(-20);
       const allGenerated = [];
       const seenInSession = new Set(recentQuestions.map(t => t.toLowerCase().trim()));
+      const diffCfg = QUESTION_DIFFICULTIES[difficulty] || QUESTION_DIFFICULTIES.CAMPURAN;
 
-      state.loadingMessage = 'AI sedang menyusun paket soal unik...';
+      state.loadingMessage = `AI sedang menyusun paket soal unik (${diffCfg.label})...`;
       render();
 
       const avoidList = Array.from(seenInSession).slice(-15).join(' | ');
-      const prompt = `Buat ${count} soal pilihan ganda (4 opsi: A, B, C, D) yang UNIK, bervariasi, jelas, dan TIDAK terlalu sulit untuk kategori: ${CATEGORIES[category]}.
-Target tingkat kesulitan: ${TOPIC_GUIDELINES[category] || TOPIC_GUIDELINES.CAMPURAN}
-ATURAN:
-1. Soal singkat, padat, dan mencakup materi-materi dasar yang penting (hindari soal menjebak yang terlalu rumit).
-2. Buat 4 pilihan jawaban (A, B, C, D) yang masuk akal dan bervariasi, tidak berulang antar soal, dan hindari soal berikut: [${avoidList || 'belum ada'}].
+      const prompt = `Buat ${count} soal pilihan ganda (4 opsi: A, B, C, D) yang UNIK, bervariasi, jelas, dan berkualitas untuk kategori: ${CATEGORIES[category]}.
+Cakupan materi: ${TOPIC_GUIDELINES[category] || TOPIC_GUIDELINES.CAMPURAN}
+
+ATURAN TINGKAT KESULITAN SOAL (${diffCfg.label}):
+${diffCfg.promptRule}
+
+ATURAN TAMBAHAN:
+1. Isi field "level" pada setiap soal dengan salah satu nilai: "MUDAH", "SEDANG", atau "SULIT" sesuai tingkat soal yang dibuat.
+2. Tidak boleh berulang antar soal, dan hindari soal berikut: [${avoidList || 'belum ada'}].
 3. Acak variasi kunci jawaban (A, B, C, atau D).
 4. Tulis pembahasan maksimal 1 kalimat singkat.`;
 
       const payload = {
         contents: [{ parts: [{ text: prompt }] }],
         systemInstruction: {
-          parts: [{ text: 'Anda adalah guru pembina cerdas cermat SD dan tutor persiapan CPNS yang menyusun soal pilihan ganda dasar-menengah secara cepat, ringkas, dan akurat.' }]
+          parts: [{ text: 'Anda adalah guru pembina cerdas cermat SD dan tutor persiapan CPNS yang menyusun soal pilihan ganda sesuai taksonomi kognitif (C1-C2 Mudah, C3 Sedang, C4 HOTS Sulit) secara ringkas dan akurat.' }]
         },
         generationConfig: {
           temperature: 0.85,
@@ -600,6 +701,7 @@ ATURAN:
               type: 'OBJECT',
               properties: {
                 topik: { type: 'STRING' },
+                level: { type: 'STRING' },
                 pertanyaan: { type: 'STRING' },
                 opsiA: { type: 'STRING' },
                 opsiB: { type: 'STRING' },
@@ -608,7 +710,7 @@ ATURAN:
                 jawaban: { type: 'STRING' },
                 pembahasan: { type: 'STRING' }
               },
-              required: ['topik', 'pertanyaan', 'opsiA', 'opsiB', 'opsiC', 'opsiD', 'jawaban', 'pembahasan']
+              required: ['topik', 'level', 'pertanyaan', 'opsiA', 'opsiB', 'opsiC', 'opsiD', 'jawaban', 'pembahasan']
             }
           }
         }
@@ -648,6 +750,9 @@ ATURAN:
           id: `AI_${category}_${Date.now().toString(36).slice(-4)}_${allGenerated.length + 1}`,
           kategori: category,
           topik: String(item.topik || CATEGORIES[category]),
+          level: ['MUDAH', 'SEDANG', 'SULIT'].includes(String(item.level).toUpperCase())
+            ? String(item.level).toUpperCase()
+            : (difficulty === 'CAMPURAN' ? 'SEDANG' : difficulty),
           pertanyaan: cleanQ,
           opsi: shuffled.opsi,
           jawaban: shuffled.jawaban,
@@ -660,10 +765,17 @@ ATURAN:
       return allGenerated;
     }
 
-    function drawQuestionsWithAntiRepeat(category, count) {
-      const pool = category === 'CAMPURAN'
+    function drawQuestionsWithAntiRepeat(category, count, difficulty = 'CAMPURAN') {
+      let pool = category === 'CAMPURAN'
         ? QUESTION_BANK
         : QUESTION_BANK.filter(q => q.kategori === category);
+
+      if (difficulty !== 'CAMPURAN') {
+        const filteredByLevel = pool.filter(q => (q.level || 'MUDAH') === difficulty);
+        if (filteredByLevel.length >= Math.min(count, 4)) {
+          pool = filteredByLevel;
+        }
+      }
 
       const used = loadUsedQuestionIds();
       let available = pool.filter(q => !used.has(q.id));
@@ -685,6 +797,82 @@ ATURAN:
       selected.forEach(q => used.add(q.id));
       saveUsedQuestionIds(used);
       return selected;
+    }
+
+    function distributeQuestionsFairly(drawnPool, activeTeams, questionsPerTeam, difficulty) {
+      const reguPackages = {};
+      activeTeams.forEach(t => { reguPackages[t.id] = []; });
+
+      // Jika bukan mode CAMPURAN, distribusi standar teracak merata
+      if (difficulty !== 'CAMPURAN') {
+        let cursor = 0;
+        activeTeams.forEach(t => {
+          reguPackages[t.id] = drawnPool.slice(cursor, cursor + questionsPerTeam);
+          cursor += questionsPerTeam;
+        });
+        return {
+          reguPackages,
+          rebutanQuestions: drawnPool.slice(cursor, cursor + 10),
+          tieBreakerQuestions: drawnPool.slice(cursor + 10, cursor + 15)
+        };
+      }
+
+      // Mode CAMPURAN: Pisahkan kolam soal berdasarkan level MUDAH, SEDANG, SULIT
+      const buckets = {
+        MUDAH: drawnPool.filter(q => q.level === 'MUDAH'),
+        SEDANG: drawnPool.filter(q => q.level === 'SEDANG'),
+        SULIT: drawnPool.filter(q => q.level === 'SULIT')
+      };
+
+      const takeFromBucket = (preferredOrder) => {
+        for (const lvl of preferredOrder) {
+          if (buckets[lvl] && buckets[lvl].length > 0) {
+            return buckets[lvl].shift();
+          }
+        }
+        return null;
+      };
+
+      // Pola berulang yang seimbang per nomor soal agar setiap tim mendapat proporsi & urutan level yang adil
+      const reguPattern = ['MUDAH', 'SEDANG', 'SULIT', 'SEDANG', 'MUDAH'];
+      for (let qIdx = 0; qIdx < questionsPerTeam; qIdx++) {
+        const targetLvl = reguPattern[qIdx % reguPattern.length];
+        const fallbackOrder = targetLvl === 'MUDAH'
+          ? ['MUDAH', 'SEDANG', 'SULIT']
+          : targetLvl === 'SEDANG'
+            ? ['SEDANG', 'MUDAH', 'SULIT']
+            : ['SULIT', 'SEDANG', 'MUDAH'];
+
+        activeTeams.forEach(t => {
+          const picked = takeFromBucket(fallbackOrder);
+          if (picked) reguPackages[t.id].push(picked);
+        });
+      }
+
+      // Babak Rebutan (10 soal): Fokus pada SEDANG dan SULIT secara bergantian
+      const rebutanQuestions = [];
+      const rebutanPattern = ['SEDANG', 'SULIT'];
+      for (let i = 0; i < 10; i++) {
+        const targetLvl = rebutanPattern[i % rebutanPattern.length];
+        const fallbackOrder = targetLvl === 'SULIT'
+          ? ['SULIT', 'SEDANG', 'MUDAH']
+          : ['SEDANG', 'SULIT', 'MUDAH'];
+        const picked = takeFromBucket(fallbackOrder);
+        if (picked) rebutanQuestions.push(picked);
+      }
+
+      // Babak Tie-Breaker (5 soal): Prioritaskan SULIT lalu SEDANG
+      const tieBreakerQuestions = [];
+      for (let i = 0; i < 5; i++) {
+        const picked = takeFromBucket(['SULIT', 'SEDANG', 'MUDAH']);
+        if (picked) tieBreakerQuestions.push(picked);
+      }
+
+      return {
+        reguPackages,
+        rebutanQuestions,
+        tieBreakerQuestions
+      };
     }
 
     // =========================================================================
@@ -742,6 +930,7 @@ ATURAN:
       hostPlays: true,
 
       category: 'TWK',
+      questionDifficulty: 'CAMPURAN',
       questionsPerTeam: 10,
       globalAiLevel: 'MEDIUM',
       teams: createDefaultTeams('AI'),
@@ -771,6 +960,9 @@ ATURAN:
       botTimeoutId: null,
       botRebutTimeouts: [],
       roomSyncPollId: null,
+      unsubRoomSnapshot: null,
+      unsubActionsSnapshot: null,
+      cloudConnected: false,
       lastSyncedAt: 0,
       toastMessage: '',
       showHistoryModal: false,
@@ -779,14 +971,285 @@ ATURAN:
     };
 
     const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('ccw_realtime_sync') : null;
+    async function sendGuestAction(actionPayload) {
+      if (state.mode !== 'ONLINE' || state.onlineRole !== 'GUEST' || !state.roomCode) return;
+      const packet = {
+        ...actionPayload,
+        roomCode: state.roomCode,
+        actionId: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        timestamp: Date.now()
+      };
+      try {
+        localStorage.setItem(STORAGE_ACTION_PREFIX + state.roomCode, JSON.stringify(packet));
+      } catch (e) {}
+      if (bc) {
+        bc.postMessage({ type: 'GUEST_ACTION', payload: packet });
+      }
+      if (fbDb && fbReadyPromise) {
+        try {
+          await fbReadyPromise;
+          if (!fbUser) return;
+          const actionsCol = collection(fbDb, 'artifacts', appId, 'public', 'data', `ccw_actions_${state.roomCode}`);
+          await addDoc(actionsCol, packet);
+        } catch (err) {
+          console.warn('Gagal mengirim aksi cloud:', err);
+        }
+      }
+    }
 
-    function getActiveTeams() {
-      const limit = state.mode === 'ONLINE' ? 6 : 2;
-      return state.teams.slice(0, limit).filter(t => t.slotType !== 'EMPTY');
+    function requestRoomSyncFromHost(code) {
+      if (!code) return;
+      const ping = { roomCode: code, timestamp: Date.now() };
+      try {
+        localStorage.setItem(STORAGE_PING_PREFIX + code, JSON.stringify(ping));
+      } catch (e) {}
+      if (bc) {
+        bc.postMessage({ type: 'PING_SYNC', payload: ping });
+      }
+    }
+
+    const handledActionIds = new Set();
+    function handleGuestActionOnHost(packet) {
+      if (!packet || state.mode !== 'ONLINE' || state.onlineRole !== 'HOST') return;
+      if (packet.roomCode !== state.roomCode) return;
+      if (!packet.actionId || handledActionIds.has(packet.actionId)) return;
+      handledActionIds.add(packet.actionId);
+
+      if (packet.kind === 'CLAIM_TEAM') {
+        let targetTeam = packet.guestSessionId
+          ? state.teams.find(t => t.guestSessionId === packet.guestSessionId)
+          : null;
+        if (!targetTeam && packet.teamId) {
+          const requested = getTeamById(packet.teamId);
+          if (requested && (requested.slotType === 'EMPTY' || requested.guestSessionId === packet.guestSessionId)) {
+            targetTeam = requested;
+          }
+        }
+        if (!targetTeam) {
+          targetTeam = state.teams.find(t => t.slotType === 'EMPTY');
+        }
+        if (targetTeam) {
+          targetTeam.slotType = 'PLAYER';
+          if (packet.teamName) {
+            targetTeam.name = String(packet.teamName).trim().slice(0, 26) || targetTeam.name;
+          }
+          if (packet.guestSessionId) {
+            targetTeam.guestSessionId = packet.guestSessionId;
+          }
+        }
+        syncRoomSnapshot();
+        render();
+      } else if (packet.kind === 'RENAME_TEAM') {
+        const t = getTeamById(packet.teamId);
+        // Validasi kepemilikan tim: tamu hanya dapat mengubah tim miliknya sendiri
+        if (t && packet.teamName && (!t.guestSessionId || t.guestSessionId === packet.guestSessionId)) {
+          t.name = String(packet.teamName).trim().slice(0, 26) || t.name;
+          syncRoomSnapshot();
+          render();
+        }
+      } else if (packet.kind === 'REBUT') {
+        triggerRebut(packet.teamId);
+      } else if (packet.kind === 'ANSWER') {
+        submitAnswer(packet.optionKey, packet.teamId);
+      } else if (packet.kind === 'NEXT_QUESTION') {
+        continueFromEvaluation(packet.teamId);
+      }
+    }
+
+    async function syncRoomSnapshot() {
+      if (state.mode !== 'ONLINE' || !state.roomCode) return;
+      if (state.onlineRole !== 'HOST') return;
+      const snapshot = {
+        roomCode: state.roomCode,
+        category: state.category,
+        questionsPerTeam: state.questionsPerTeam,
+        hostPlays: state.hostPlays,
+        teams: state.teams,
+        screen: state.screen,
+        phase: state.phase,
+        activeTeamOrder: state.activeTeamOrder,
+        reguTeamCursor: state.reguTeamCursor,
+        reguQuestionCursor: state.reguQuestionCursor,
+        rebutanCursor: state.rebutanCursor,
+        rebutanTotal: state.rebutanQuestions.length,
+        tieBreakerCursor: state.tieBreakerCursor,
+        tieContenderIds: state.tieContenderIds,
+        currentQuestion: state.currentQuestion,
+        currentTurnTeamId: state.currentTurnTeamId,
+        originalOwnerTeamId: state.originalOwnerTeamId,
+        rebuttedTeamIds: state.rebuttedTeamIds,
+        selectedOption: state.selectedOption,
+        lastEvaluation: state.lastEvaluation,
+        timerRemaining: state.timerRemaining,
+        timerMax: state.timerMax,
+        mcText: MCCommentator.getText(),
+        updatedAt: Date.now()
+      };
+      try {
+        localStorage.setItem(STORAGE_ROOM_PREFIX + state.roomCode, JSON.stringify(snapshot));
+      } catch (e) {}
+      if (bc) {
+        bc.postMessage({ type: 'ROOM_SYNC', payload: snapshot });
+      }
+      if (fbDb && fbReadyPromise) {
+        try {
+          await fbReadyPromise;
+          if (!fbUser) return;
+          const roomDocRef = doc(fbDb, 'artifacts', appId, 'public', 'data', 'ccw_rooms', state.roomCode);
+          await setDoc(roomDocRef, {
+            ...snapshot,
+            teamsJson: JSON.stringify(snapshot.teams),
+            questionJson: JSON.stringify(snapshot.currentQuestion),
+            evalJson: JSON.stringify(snapshot.lastEvaluation)
+          });
+          if (!state.cloudConnected) {
+            state.cloudConnected = true;
+            render();
+          }
+        } catch (err) {
+          console.warn('Cloud sync warning:', err);
+        }
+      }
+    }
+
+    function applyIncomingRoomSnapshot(snap) {
+      if (!snap || snap.roomCode !== state.roomCode) return;
+      if (state.onlineRole === 'HOST') return;
+      if (snap.updatedAt && snap.updatedAt <= state.lastSyncedAt) return;
+      state.lastSyncedAt = snap.updatedAt || Date.now();
+
+      const parsedTeams = typeof snap.teamsJson === 'string' ? JSON.parse(snap.teamsJson) : snap.teams;
+      const parsedQuestion = typeof snap.questionJson === 'string' ? JSON.parse(snap.questionJson) : snap.currentQuestion;
+      const parsedEval = typeof snap.evalJson === 'string' ? JSON.parse(snap.evalJson) : snap.lastEvaluation;
+
+      const prevScreen = state.screen;
+      const prevPhase = state.phase;
+      state.category = snap.category;
+      state.questionsPerTeam = snap.questionsPerTeam;
+      state.hostPlays = snap.hostPlays;
+      state.teams = parsedTeams || state.teams;
+      if (state.mode === 'ONLINE' && state.onlineRole === 'GUEST' && state.guestSessionId) {
+        const matched = state.teams.find(t => t.guestSessionId === state.guestSessionId);
+        if (matched) state.claimedTeamId = matched.id;
+      }
+      state.screen = snap.screen;
+      state.phase = snap.phase;
+      state.activeTeamOrder = snap.activeTeamOrder || [];
+      state.reguTeamCursor = snap.reguTeamCursor || 0;
+      state.reguQuestionCursor = snap.reguQuestionCursor || 0;
+      state.rebutanCursor = snap.rebutanCursor || 0;
+      if (typeof snap.rebutanTotal === 'number' && state.rebutanQuestions.length !== snap.rebutanTotal) {
+        state.rebutanQuestions = new Array(snap.rebutanTotal).fill(null);
+      }
+      state.tieBreakerCursor = snap.tieBreakerCursor || 0;
+      state.tieContenderIds = snap.tieContenderIds || [];
+      state.currentQuestion = parsedQuestion;
+      state.currentTurnTeamId = snap.currentTurnTeamId;
+      state.originalOwnerTeamId = snap.originalOwnerTeamId;
+      state.rebuttedTeamIds = snap.rebuttedTeamIds || [];
+      state.selectedOption = snap.selectedOption;
+      state.lastEvaluation = parsedEval;
+      state.timerRemaining = snap.timerRemaining;
+      state.timerMax = snap.timerMax;
+      if (snap.mcText) MCCommentator.setText(snap.mcText);
+
+      if (prevScreen === 'SETUP' && state.screen === 'PLAY') {
+        showToast('Pertandingan telah dimulai oleh Host!');
+      } else if (prevPhase !== state.phase && state.phase === 'REBUTAN_BUZZ') {
+        AudioFX.buzz();
+      }
+      render();
+    }
+
+    function stopCloudListeners() {
+      if (state.unsubRoomSnapshot) {
+        state.unsubRoomSnapshot();
+        state.unsubRoomSnapshot = null;
+      }
+      if (state.unsubActionsSnapshot) {
+        state.unsubActionsSnapshot();
+        state.unsubActionsSnapshot = null;
+      }
+      state.cloudConnected = false;
+    }
+
+    async function setupCloudRoomListeners(code) {
+      stopCloudListeners();
+      if (!fbDb || !fbReadyPromise || !code) return;
+      try {
+        await fbReadyPromise;
+        if (!fbUser) return;
+
+        if (state.onlineRole === 'GUEST') {
+          const roomDocRef = doc(fbDb, 'artifacts', appId, 'public', 'data', 'ccw_rooms', code);
+          state.unsubRoomSnapshot = onSnapshot(
+            roomDocRef,
+            (docSnap) => {
+              if (docSnap.exists()) {
+                state.cloudConnected = true;
+                applyIncomingRoomSnapshot(docSnap.data());
+              }
+            },
+            (err) => {
+              console.warn('Firestore room listener error:', err);
+            }
+          );
+        } else if (state.onlineRole === 'HOST') {
+          const actionsCol = collection(fbDb, 'artifacts', appId, 'public', 'data', `ccw_actions_${code}`);
+          state.unsubActionsSnapshot = onSnapshot(
+            actionsCol,
+            (querySnap) => {
+              state.cloudConnected = true;
+              querySnap.docChanges().forEach((change) => {
+                if (change.type === 'added') {
+                  handleGuestActionOnHost(change.doc.data());
+                }
+              });
+            },
+            (err) => {
+              console.warn('Firestore actions listener error:', err);
+            }
+          );
+        }
+      } catch (e) {
+        console.warn('Setup cloud listeners failed:', e);
+      }
+    }
+
+    function ensureRoomSyncPolling() {
+      if (state.roomSyncPollId) {
+        clearInterval(state.roomSyncPollId);
+        state.roomSyncPollId = null;
+      }
+      if (state.mode !== 'ONLINE' || !state.roomCode) return;
+
+      setupCloudRoomListeners(state.roomCode);
+
+      state.roomSyncPollId = setInterval(() => {
+        if (state.mode !== 'ONLINE' || !state.roomCode) return;
+        if (state.onlineRole === 'GUEST') {
+          try {
+            const raw = localStorage.getItem(STORAGE_ROOM_PREFIX + state.roomCode);
+            if (raw) {
+              applyIncomingRoomSnapshot(JSON.parse(raw));
+            }
+          } catch (e) {}
+        } else if (state.onlineRole === 'HOST') {
+          try {
+            const rawAct = localStorage.getItem(STORAGE_ACTION_PREFIX + state.roomCode);
+            if (rawAct) handleGuestActionOnHost(JSON.parse(rawAct));
+          } catch (e) {}
+        }
+      }, 450);
     }
 
     function getTeamById(id) {
       return state.teams.find(t => t.id === id) || null;
+    }
+
+    function getActiveTeams() {
+      const maxSlots = state.mode === 'ONLINE' ? 6 : 2;
+      return state.teams.slice(0, maxSlots).filter(t => t.slotType !== 'EMPTY');
     }
 
     function escapeHtml(str) {
@@ -831,179 +1294,6 @@ ATURAN:
       } catch (e) {
         showToast('Gagal menyalin otomatis. Salin teks secara manual.');
       }
-    }
-
-    function sendGuestAction(actionPayload) {
-      if (state.mode !== 'ONLINE' || state.onlineRole !== 'GUEST' || !state.roomCode) return;
-      const packet = {
-        ...actionPayload,
-        roomCode: state.roomCode,
-        actionId: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        timestamp: Date.now()
-      };
-      try {
-        localStorage.setItem(STORAGE_ACTION_PREFIX + state.roomCode, JSON.stringify(packet));
-      } catch (e) {}
-      if (bc) {
-        bc.postMessage({ type: 'GUEST_ACTION', payload: packet });
-      }
-    }
-
-    function requestRoomSyncFromHost(code) {
-      if (!code) return;
-      const ping = { roomCode: code, timestamp: Date.now() };
-      try {
-        localStorage.setItem(STORAGE_PING_PREFIX + code, JSON.stringify(ping));
-      } catch (e) {}
-      if (bc) {
-        bc.postMessage({ type: 'PING_SYNC', payload: ping });
-      }
-    }
-
-    let lastHandledActionId = '';
-    function handleGuestActionOnHost(packet) {
-      if (!packet || state.mode !== 'ONLINE' || state.onlineRole !== 'HOST') return;
-      if (packet.roomCode !== state.roomCode) return;
-      if (packet.actionId === lastHandledActionId) return;
-      lastHandledActionId = packet.actionId;
-
-      if (packet.kind === 'CLAIM_TEAM') {
-        let targetTeam = packet.teamId ? getTeamById(packet.teamId) : null;
-        if (!targetTeam || (targetTeam.slotType === 'BOT')) {
-          targetTeam = state.teams.find(t => t.slotType === 'EMPTY') || state.teams[1];
-        }
-        if (targetTeam) {
-          targetTeam.slotType = 'PLAYER';
-          if (packet.teamName) {
-            targetTeam.name = String(packet.teamName).trim().slice(0, 26) || targetTeam.name;
-          }
-          if (packet.guestSessionId) {
-            targetTeam.guestSessionId = packet.guestSessionId;
-          }
-        }
-        syncRoomSnapshot();
-        render();
-      } else if (packet.kind === 'RENAME_TEAM') {
-        const t = getTeamById(packet.teamId);
-        if (t && packet.teamName) {
-          t.name = String(packet.teamName).trim().slice(0, 26) || t.name;
-          syncRoomSnapshot();
-          render();
-        }
-      } else if (packet.kind === 'REBUT') {
-        triggerRebut(packet.teamId);
-      } else if (packet.kind === 'ANSWER') {
-        submitAnswer(packet.optionKey, packet.teamId);
-      } else if (packet.kind === 'NEXT_QUESTION') {
-        continueFromEvaluation(packet.teamId);
-      }
-    }
-
-    function syncRoomSnapshot() {
-      if (state.mode !== 'ONLINE' || !state.roomCode) return;
-      if (state.onlineRole !== 'HOST') return;
-      const snapshot = {
-        roomCode: state.roomCode,
-        category: state.category,
-        questionsPerTeam: state.questionsPerTeam,
-        hostPlays: state.hostPlays,
-        teams: state.teams,
-        screen: state.screen,
-        phase: state.phase,
-        activeTeamOrder: state.activeTeamOrder,
-        reguTeamCursor: state.reguTeamCursor,
-        reguQuestionCursor: state.reguQuestionCursor,
-        rebutanCursor: state.rebutanCursor,
-        rebutanTotal: state.rebutanQuestions.length,
-        tieBreakerCursor: state.tieBreakerCursor,
-        tieContenderIds: state.tieContenderIds,
-        currentQuestion: state.currentQuestion,
-        currentTurnTeamId: state.currentTurnTeamId,
-        originalOwnerTeamId: state.originalOwnerTeamId,
-        rebuttedTeamIds: state.rebuttedTeamIds,
-        selectedOption: state.selectedOption,
-        lastEvaluation: state.lastEvaluation,
-        timerRemaining: state.timerRemaining,
-        timerMax: state.timerMax,
-        mcText: MCCommentator.getText(),
-        updatedAt: Date.now()
-      };
-      try {
-        localStorage.setItem(STORAGE_ROOM_PREFIX + state.roomCode, JSON.stringify(snapshot));
-      } catch (e) {}
-      if (bc) {
-        bc.postMessage({ type: 'ROOM_SYNC', payload: snapshot });
-      }
-    }
-
-    function applyIncomingRoomSnapshot(snap) {
-      if (!snap || snap.roomCode !== state.roomCode) return;
-      if (state.onlineRole === 'HOST') return;
-      if (snap.updatedAt && snap.updatedAt <= state.lastSyncedAt) return;
-      state.lastSyncedAt = snap.updatedAt || Date.now();
-
-      const prevScreen = state.screen;
-      const prevPhase = state.phase;
-      state.category = snap.category;
-      state.questionsPerTeam = snap.questionsPerTeam;
-      state.hostPlays = snap.hostPlays;
-      state.teams = snap.teams;
-      if (state.mode === 'ONLINE' && state.onlineRole === 'GUEST' && state.guestSessionId) {
-        const matched = state.teams.find(t => t.guestSessionId === state.guestSessionId);
-        if (matched) state.claimedTeamId = matched.id;
-      }
-      state.screen = snap.screen;
-      state.phase = snap.phase;
-      state.activeTeamOrder = snap.activeTeamOrder || [];
-      state.reguTeamCursor = snap.reguTeamCursor || 0;
-      state.reguQuestionCursor = snap.reguQuestionCursor || 0;
-      state.rebutanCursor = snap.rebutanCursor || 0;
-      if (typeof snap.rebutanTotal === 'number' && state.rebutanQuestions.length !== snap.rebutanTotal) {
-        state.rebutanQuestions = new Array(snap.rebutanTotal).fill(null);
-      }
-      state.tieBreakerCursor = snap.tieBreakerCursor || 0;
-      state.tieContenderIds = snap.tieContenderIds || [];
-      state.currentQuestion = snap.currentQuestion;
-      state.currentTurnTeamId = snap.currentTurnTeamId;
-      state.originalOwnerTeamId = snap.originalOwnerTeamId;
-      state.rebuttedTeamIds = snap.rebuttedTeamIds || [];
-      state.selectedOption = snap.selectedOption;
-      state.lastEvaluation = snap.lastEvaluation;
-      state.timerRemaining = snap.timerRemaining;
-      state.timerMax = snap.timerMax;
-      if (snap.mcText) MCCommentator.setText(snap.mcText);
-
-      if (prevScreen === 'SETUP' && state.screen === 'PLAY') {
-        showToast('Pertandingan telah dimulai oleh Host!');
-      } else if (prevPhase !== state.phase && state.phase === 'REBUTAN_BUZZ') {
-        AudioFX.buzz();
-      }
-      render();
-    }
-
-    function ensureRoomSyncPolling() {
-      if (state.roomSyncPollId) {
-        clearInterval(state.roomSyncPollId);
-        state.roomSyncPollId = null;
-      }
-      if (state.mode !== 'ONLINE' || !state.roomCode) return;
-
-      state.roomSyncPollId = setInterval(() => {
-        if (state.mode !== 'ONLINE' || !state.roomCode) return;
-        if (state.onlineRole === 'GUEST') {
-          try {
-            const raw = localStorage.getItem(STORAGE_ROOM_PREFIX + state.roomCode);
-            if (raw) {
-              applyIncomingRoomSnapshot(JSON.parse(raw));
-            }
-          } catch (e) {}
-        } else if (state.onlineRole === 'HOST') {
-          try {
-            const rawAct = localStorage.getItem(STORAGE_ACTION_PREFIX + state.roomCode);
-            if (rawAct) handleGuestActionOnHost(JSON.parse(rawAct));
-          } catch (e) {}
-        }
-      }, 350);
     }
 
     // =========================================================================
@@ -1113,19 +1403,20 @@ ATURAN:
 
       clearAllTimers();
       state.isGeneratingQuestions = true;
-      state.loadingMessage = 'AI sedang menyusun paket soal baru yang unik & menantang...';
+      const diffInfo = QUESTION_DIFFICULTIES[state.questionDifficulty] || QUESTION_DIFFICULTIES.CAMPURAN;
+      state.loadingMessage = `AI sedang menyusun paket soal baru (${diffInfo.label})...`;
       render();
 
       const totalNeeded = (activeTeams.length * state.questionsPerTeam) + 15;
       let drawn = [];
       try {
-        drawn = await generateAIQuestions(state.category, totalNeeded);
+        drawn = await generateAIQuestions(state.category, totalNeeded, state.questionDifficulty);
         if (drawn.length < totalNeeded) {
-          const fallbackExtra = drawQuestionsWithAntiRepeat(state.category, totalNeeded - drawn.length);
+          const fallbackExtra = drawQuestionsWithAntiRepeat(state.category, totalNeeded - drawn.length, state.questionDifficulty);
           drawn = [...drawn, ...fallbackExtra];
         }
       } catch (err) {
-        drawn = drawQuestionsWithAntiRepeat(state.category, totalNeeded);
+        drawn = drawQuestionsWithAntiRepeat(state.category, totalNeeded, state.questionDifficulty);
         showToast('Menggunakan paket soal cadangan teracak.');
       } finally {
         state.isGeneratingQuestions = false;
@@ -1136,18 +1427,16 @@ ATURAN:
       state.activeTeamOrder = activeTeams.map(t => t.id);
       state.reguTeamCursor = 0;
       state.reguQuestionCursor = 0;
-      state.reguPackages = {};
 
-      let cursor = 0;
-
-      state.activeTeamOrder.forEach(tid => {
-        state.reguPackages[tid] = drawn.slice(cursor, cursor + state.questionsPerTeam);
-        cursor += state.questionsPerTeam;
-      });
-
-      state.rebutanQuestions = drawn.slice(cursor, cursor + 10);
-      cursor += 10;
-      state.tieBreakerQuestions = drawn.slice(cursor, cursor + 5);
+      const distributed = distributeQuestionsFairly(
+        drawn,
+        activeTeams,
+        state.questionsPerTeam,
+        state.questionDifficulty
+      );
+      state.reguPackages = distributed.reguPackages;
+      state.rebutanQuestions = distributed.rebutanQuestions;
+      state.tieBreakerQuestions = distributed.tieBreakerQuestions;
 
       state.rebutanCursor = 0;
       state.tieBreakerCursor = 0;
@@ -1612,10 +1901,11 @@ ATURAN:
         <div class="glass-card rounded-2xl p-4 sm:p-5 border border-sky-500/40 space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <div class="flex items-center gap-2">
+              <div class="flex flex-wrap items-center gap-2">
                 <span class="text-xs font-bold text-sky-300 uppercase">Room Online Aktif (${state.onlineRole === 'HOST' ? 'Anda sebagai Host' : 'Terhubung sebagai Peserta'})</span>
-                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-[10px] font-bold text-emerald-300">
-                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span> Live Sync
+                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full ${state.cloudConnected ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300' : 'bg-amber-500/20 border-amber-400/40 text-amber-300'} border text-[10px] font-bold">
+                  <span class="w-1.5 h-1.5 rounded-full ${state.cloudConnected ? 'bg-emerald-400' : 'bg-amber-400'} animate-ping"></span>
+                  ${state.cloudConnected ? 'Cloud Lintas Perangkat Aktif' : 'Sinkronisasi Room Siap'}
                 </span>
               </div>
               <div class="flex flex-wrap items-center gap-2 mt-1.5">
@@ -1668,33 +1958,42 @@ ATURAN:
 
           <!-- 1. Pilihan Mode Permainan (Disembunyikan saat sudah berada di dalam Lobi Room Online) -->
           ${!isInOnlineLobby ? `
-            <section class="glass-card rounded-2xl p-5 space-y-4">
-              <h2 class="text-sm font-extrabold uppercase tracking-wider text-slate-300">1. Pilih Mode Permainan</h2>
+            <section class="glass-card rounded-2xl p-5 space-y-3">
+              <div class="flex items-center justify-between">
+                <h2 class="text-sm font-extrabold uppercase tracking-wider text-slate-300">1. Pilih Mode Permainan</h2>
+                <span class="text-xs text-slate-400">2 Tim (AI/Lokal) • Hingga 6 Tim (Online)</span>
+              </div>
               <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                ${[
-                  { id: 'AI', active: state.mode === 'AI', title: '🤖 Lawan Komputer / AI', desc: 'Duel 2 slot (Pemain vs AI) dengan 3 level: Mudah 70%, Sedang 82%, Sulit 95%.' },
-                  { id: 'LOCAL', active: state.mode === 'LOCAL', title: '👥 Lokal (1 vs 1)', desc: 'Duel 2 slot khusus pemain asli secara bergantian pada satu perangkat.' },
-                  { id: 'CREATE_ROOM', active: isCreateRoomSelected, title: '👑 Buat Room (Host)', desc: 'Buat kode room 6 karakter untuk bertanding hingga 6 tim aktif.' },
-                  { id: 'JOIN_ROOM', active: isJoinRoomSelected, title: '🔗 Gabung Room', desc: 'Masukkan kode room 6 karakter untuk bergabung ke pertandingan Host.' }
-                ].map(m => `
-                  <button
-                    onclick="window.__ccw.setMode('${m.id}')"
-                    class="p-4 rounded-2xl text-left border transition ${m.active ? 'bg-amber-500/15 border-amber-400 shadow-lg' : 'bg-slate-900/70 border-slate-800 hover:border-slate-700'}"
-                  >
-                    <div class="text-sm font-black text-white">${m.title}</div>
-                    <p class="text-xs text-slate-400 mt-1">${m.desc}</p>
-                  </button>
-                `).join('')}
+                <button onclick="window.__ccw.setMode('AI')" class="btn-3d p-4 rounded-2xl border text-left ${state.mode === 'AI' ? 'bg-amber-500/20 border-amber-400 text-white' : 'bg-slate-900/80 border-slate-800 text-slate-300'}">
+                  <div class="text-lg mb-1">🤖</div>
+                  <div class="font-extrabold text-sm">Lawan Komputer / AI</div>
+                  <div class="text-xs text-slate-400 mt-1">1 Pemain vs 1 AI (2 Slot).</div>
+                </button>
+                <button onclick="window.__ccw.setMode('LOCAL')" class="btn-3d p-4 rounded-2xl border text-left ${state.mode === 'LOCAL' ? 'bg-amber-500/20 border-amber-400 text-white' : 'bg-slate-900/80 border-slate-800 text-slate-300'}">
+                  <div class="text-lg mb-1">👥</div>
+                  <div class="font-extrabold text-sm">Lokal (1 vs 1)</div>
+                  <div class="text-xs text-slate-400 mt-1">2 Pemain asli tanpa AI (2 Slot).</div>
+                </button>
+                <button onclick="window.__ccw.setMode('CREATE_ROOM')" class="btn-3d p-4 rounded-2xl border text-left ${isCreateRoomSelected ? 'bg-amber-500/20 border-amber-400 text-white' : 'bg-slate-900/80 border-slate-800 text-slate-300'}">
+                  <div class="text-lg mb-1">👑</div>
+                  <div class="font-extrabold text-sm">Buat Room (Host)</div>
+                  <div class="text-xs text-slate-400 mt-1">Buat kode room &amp; kelola hingga 6 tim.</div>
+                </button>
+                <button onclick="window.__ccw.setMode('JOIN_ROOM')" class="btn-3d p-4 rounded-2xl border text-left ${isJoinRoomSelected ? 'bg-sky-500/20 border-sky-400 text-white' : 'bg-slate-900/80 border-slate-800 text-slate-300'}">
+                  <div class="text-lg mb-1">🔗</div>
+                  <div class="font-extrabold text-sm">Gabung Room</div>
+                  <div class="text-xs text-slate-400 mt-1">Masukkan kode 6 huruf &amp; nama tim Anda.</div>
+                </button>
               </div>
             </section>
           ` : ''}
 
           ${state.mode === 'ONLINE' ? renderOnlinePanel() : ''}
 
-          <!-- 2. Pengaturan Bidang, Jumlah Soal & AI (Khusus Host / Lokal / AI, disembunyikan pada mode Gabung Room) -->
+          <!-- 2. Pengaturan Bidang, Tingkat Soal, Jumlah Soal & AI (Khusus Host / Lokal / AI, disembunyikan pada mode Gabung Room) -->
           ${!isGuest ? `
             <section class="glass-card rounded-2xl p-5 space-y-5">
-              <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+              <div class="grid grid-cols-1 ${state.mode === 'LOCAL' ? 'lg:grid-cols-3' : 'md:grid-cols-2 lg:grid-cols-4'} gap-5">
                 <div class="space-y-2.5">
                   <label class="block text-xs font-extrabold uppercase tracking-wider text-slate-300">2. Bidang / Kategori Lomba</label>
                   <select
@@ -1705,11 +2004,34 @@ ATURAN:
                       <option value="${k}" ${state.category === k ? 'selected' : ''}>${v}</option>
                     `).join('')}
                   </select>
-                  <p class="text-[11px] text-slate-400">Semua kategori dilengkapi bank soal pilihan ganda A–D dengan anti-repeat.</p>
+                  <p class="text-[11px] text-slate-400">Dilengkapi generator soal AI &amp; bank soal anti-repeat.</p>
                 </div>
 
                 <div class="space-y-2.5">
-                  <label class="block text-xs font-extrabold uppercase tracking-wider text-slate-300">3. Soal Babak Regu per Tim</label>
+                  <label class="block text-xs font-extrabold uppercase tracking-wider text-slate-300">3. Tingkatan Kualitas Soal</label>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    ${Object.entries(QUESTION_DIFFICULTIES).map(([dKey, dCfg]) => `
+                      <button
+                        onclick="window.__ccw.setQuestionDifficulty('${dKey}')"
+                        class="py-2 px-2 rounded-xl text-xs font-extrabold border transition ${state.questionDifficulty === dKey ? 'bg-amber-400 text-slate-950 border-amber-300' : 'bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-600'}"
+                      >
+                        ${dCfg.short}
+                      </button>
+                    `).join('')}
+                  </div>
+                  <p class="text-[11px] text-slate-400">
+                    ${state.questionDifficulty === 'MUDAH'
+                      ? 'C1-C2 Dasar: Kalimat singkat lugas & pengecoh jelas.'
+                      : state.questionDifficulty === 'SEDANG'
+                        ? 'C3 Aplikasi: Studi kasus 1-2 kalimat & pengecoh mirip.'
+                        : state.questionDifficulty === 'SULIT'
+                          ? 'C4 HOTS: Analisis stimulus mendalam & pengecoh parsial.'
+                          : 'Kombinasi proporsional soal Mudah, Sedang, dan Sulit.'}
+                  </p>
+                </div>
+
+                <div class="space-y-2.5">
+                  <label class="block text-xs font-extrabold uppercase tracking-wider text-slate-300">4. Soal Babak Regu per Tim</label>
                   <div class="grid grid-cols-3 gap-2">
                     ${[10, 15, 20].map(cnt => `
                       <button
@@ -1723,32 +2045,34 @@ ATURAN:
                   <p class="text-[11px] text-slate-400">Dilanjutkan 10 soal Babak Rebutan (50d rebut / 5d jawab).</p>
                 </div>
 
-                <div class="space-y-2.5">
-                  <label class="block text-xs font-extrabold uppercase tracking-wider text-slate-300">
-                    ${state.mode === 'ONLINE' && state.onlineRole === 'HOST' ? '4. Level AI &amp; Peran Host' : '4. Level Komputer / AI'}
-                  </label>
-                  <div class="grid grid-cols-3 gap-1.5">
-                    ${Object.entries(AI_LEVELS).map(([lvlKey, cfg]) => `
-                      <button
-                        onclick="window.__ccw.setGlobalAiLevel('${lvlKey}')"
-                        class="py-2 px-1.5 rounded-xl text-[11px] font-extrabold border ${state.globalAiLevel === lvlKey ? 'bg-sky-500 text-slate-950 border-sky-300' : 'bg-slate-900 text-slate-300 border-slate-700'}"
-                      >
-                        ${cfg.label}
-                      </button>
-                    `).join('')}
-                  </div>
-                  ${state.mode === 'ONLINE' && state.onlineRole === 'HOST' ? `
-                    <div class="flex items-center justify-between pt-1">
-                      <span class="text-xs text-slate-300">Peran Pembuat Room:</span>
-                      <button
-                        onclick="window.__ccw.setHostPlays(${!state.hostPlays})"
-                        class="px-3 py-1 rounded-lg text-xs font-bold border ${state.hostPlays ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40' : 'bg-purple-500/20 text-purple-300 border-purple-400/40'}"
-                      >
-                        ${state.hostPlays ? '🎮 Ikut Bermain' : '👁️ Pengawas / Moderator'}
-                      </button>
+                ${state.mode !== 'LOCAL' ? `
+                  <div class="space-y-2.5">
+                    <label class="block text-xs font-extrabold uppercase tracking-wider text-slate-300">
+                      ${state.mode === 'ONLINE' && state.onlineRole === 'HOST' ? '5. Level AI &amp; Peran Host' : '5. Level Komputer / AI'}
+                    </label>
+                    <div class="grid grid-cols-3 gap-1.5">
+                      ${Object.entries(AI_LEVELS).map(([lvlKey, cfg]) => `
+                        <button
+                          onclick="window.__ccw.setGlobalAiLevel('${lvlKey}')"
+                          class="py-2 px-1.5 rounded-xl text-[11px] font-extrabold border ${state.globalAiLevel === lvlKey ? 'bg-sky-500 text-slate-950 border-sky-300' : 'bg-slate-900 text-slate-300 border-slate-700'}"
+                        >
+                          ${cfg.label}
+                        </button>
+                      `).join('')}
                     </div>
-                  ` : ''}
-                </div>
+                    ${state.mode === 'ONLINE' && state.onlineRole === 'HOST' ? `
+                      <div class="flex items-center justify-between pt-1">
+                        <span class="text-xs text-slate-300">Peran Pembuat Room:</span>
+                        <button
+                          onclick="window.__ccw.setHostPlays(${!state.hostPlays})"
+                          class="px-3 py-1 rounded-lg text-xs font-bold border ${state.hostPlays ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40' : 'bg-purple-500/20 text-purple-300 border-purple-400/40'}"
+                        >
+                          ${state.hostPlays ? '🎮 Ikut Bermain' : '👁️ Pengawas / Moderator'}
+                        </button>
+                      </div>
+                    ` : ''}
+                  </div>
+                ` : ''}
               </div>
 
               ${state.mode === 'ONLINE' && state.onlineRole === 'HOST' && state.onlineSubView === 'CHOOSE' ? `
@@ -1775,7 +2099,7 @@ ATURAN:
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 class="text-sm font-extrabold uppercase tracking-wider text-slate-300">
-                    5. Susunan Tim Peserta (${getActiveTeams().length}/${maxSlots} Tim Aktif)
+                    ${state.mode === 'LOCAL' ? '5' : '6'}. Susunan Tim Peserta (${getActiveTeams().length}/${maxSlots} Tim Aktif)
                   </h2>
                   <p class="text-xs text-slate-400">
                     ${state.mode === 'AI' ? 'Mode AI menyediakan 2 slot (Pemain vs Komputer).' : state.mode === 'LOCAL' ? 'Mode Lokal menyediakan 2 slot khusus pemain asli.' : `Slot tim tampil otomatis saat peserta bergabung atau AI ditambahkan (sisa kuota: ${maxSlots - getActiveTeams().length} slot).`}
@@ -1792,8 +2116,12 @@ ATURAN:
                 <div class="grid grid-cols-1 sm:grid-cols-2 ${state.mode === 'ONLINE' ? 'md:grid-cols-3 lg:grid-cols-6' : 'md:grid-cols-2'} gap-3">
                   ${visibleTeams.map((t, idx) => {
                     const color = TEAM_COLORS[idx % TEAM_COLORS.length];
-                    const isClaimed = state.mode === 'ONLINE' && state.claimedTeamId === t.id;
-                    const lockSlotType = state.mode === 'AI' || state.mode === 'LOCAL' || isGuest;
+                    const isOwnGuestTeam = isGuest && (
+                      (t.guestSessionId && t.guestSessionId === state.guestSessionId) ||
+                      (!t.guestSessionId && state.claimedTeamId === t.id)
+                    );
+                    const isClaimed = state.mode === 'ONLINE' && (isGuest ? isOwnGuestTeam : state.claimedTeamId === t.id);
+                    const canEditName = isGuest ? isOwnGuestTeam : true;
                     return `
                       <div class="p-3.5 rounded-2xl bg-slate-900/90 border ${t.slotType !== 'EMPTY' ? color.ring : 'border-slate-800'} space-y-2.5 flex flex-col justify-between">
                         <div class="flex items-center justify-between gap-2">
@@ -1801,14 +2129,26 @@ ATURAN:
                             TIM #${idx + 1}
                           </span>
                           <div class="flex items-center gap-1.5">
-                            ${state.mode === 'ONLINE' && t.slotType === 'PLAYER' ? `
-                              <button
-                                onclick="window.__ccw.claimTeam('${t.id}')"
-                                class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${isClaimed ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}"
-                              >
-                                ${isClaimed ? '✓ Tim Anda' : 'Pilih'}
-                              </button>
-                            ` : ''}
+                            ${state.mode === 'ONLINE' && t.slotType === 'PLAYER' ? (
+                              isGuest ? (
+                                isOwnGuestTeam ? `
+                                  <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold bg-emerald-500 text-slate-950">
+                                    ✓ Tim Anda
+                                  </span>
+                                ` : `
+                                  <span class="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-slate-800 text-slate-400">
+                                    🔒 Terkunci
+                                  </span>
+                                `
+                              ) : `
+                                <button
+                                  onclick="window.__ccw.claimTeam('${t.id}')"
+                                  class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${isClaimed ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}"
+                                >
+                                  ${isClaimed ? '✓ Tim Anda' : 'Pilih'}
+                                </button>
+                              `
+                            ) : ''}
                             ${state.mode === 'ONLINE' && state.onlineRole === 'HOST' ? `
                               <button
                                 onclick="window.__ccw.setTeamSlotType('${t.id}', 'EMPTY')"
@@ -1824,9 +2164,10 @@ ATURAN:
                         <input
                           type="text"
                           value="${escapeHtml(t.name)}"
+                          ${canEditName ? '' : 'disabled'}
                           onchange="window.__ccw.renameTeam('${t.id}', this.value)"
                           placeholder="Nama Tim..."
-                          class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs sm:text-sm font-bold text-white focus:outline-none focus:border-amber-400"
+                          class="w-full px-3 py-2 rounded-xl bg-slate-950 border ${canEditName ? 'border-slate-700 text-white focus:border-amber-400' : 'border-slate-800 text-slate-400 cursor-not-allowed'} text-xs sm:text-sm font-bold focus:outline-none"
                         />
 
                         ${t.slotType === 'BOT' ? (
@@ -1970,10 +2311,23 @@ ATURAN:
             <div class="lg:col-span-8 space-y-4">
               ${q ? `
                 <div class="glass-card rounded-2xl p-5 sm:p-6 space-y-5">
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="px-2.5 py-1 rounded-lg bg-purple-500/20 text-purple-300 border border-purple-400/30 text-xs font-bold">
-                      Topik: ${escapeHtml(q.topik)}
-                    </span>
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span class="px-2.5 py-1 rounded-lg bg-purple-500/20 text-purple-300 border border-purple-400/30 text-xs font-bold">
+                        Topik: ${escapeHtml(q.topik)}
+                      </span>
+                      ${q.level ? `
+                        <span class="px-2.5 py-1 rounded-lg text-[11px] font-extrabold border ${
+                          q.level === 'SULIT'
+                            ? 'bg-rose-500/20 text-rose-300 border-rose-400/40'
+                            : q.level === 'SEDANG'
+                              ? 'bg-amber-500/20 text-amber-300 border-amber-400/40'
+                              : 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
+                        }">
+                          Level: ${escapeHtml(q.level)}
+                        </span>
+                      ` : ''}
+                    </div>
                     <span class="text-[11px] font-mono text-slate-500">${escapeHtml(q.id)}</span>
                   </div>
 
@@ -2304,7 +2658,7 @@ ATURAN:
       setGuestTeamNameInput(val) {
         state.guestTeamNameInput = String(val || '').slice(0, 26);
       },
-      joinOnlineRoom() {
+      async joinOnlineRoom() {
         const code = state.joinCodeInput.trim().toUpperCase();
         const customName = state.guestTeamNameInput.trim();
         if (!customName) {
@@ -2327,6 +2681,43 @@ ATURAN:
         ensureRoomSyncPolling();
         requestRoomSyncFromHost(code);
 
+        // 1. Cek Room Lintas Perangkat via Firebase Cloud terlebih dahulu
+        if (fbDb && fbReadyPromise) {
+          try {
+            await fbReadyPromise;
+            if (fbUser) {
+              const roomDocRef = doc(fbDb, 'artifacts', appId, 'public', 'data', 'ccw_rooms', code);
+              const snapDoc = await getDoc(roomDocRef);
+              if (snapDoc.exists()) {
+                const cloudData = snapDoc.data();
+                state.cloudConnected = true;
+                applyIncomingRoomSnapshot(cloudData);
+                const openSlot = state.teams.find(t => t.slotType === 'EMPTY');
+                if (!openSlot) {
+                  showToast(`Room ${code} sudah penuh (maksimal 6 tim)!`);
+                  return;
+                }
+                state.claimedTeamId = openSlot.id;
+                openSlot.slotType = 'PLAYER';
+                openSlot.name = customName;
+                openSlot.guestSessionId = state.guestSessionId;
+                await sendGuestAction({
+                  kind: 'CLAIM_TEAM',
+                  teamId: state.claimedTeamId,
+                  teamName: customName,
+                  guestSessionId: state.guestSessionId
+                });
+                showToast(`Tim "${customName}" terhubung ke Room ${code} lintas perangkat!`);
+                render();
+                return;
+              }
+            }
+          } catch (err) {
+            console.warn('Cloud join lookup fallback:', err);
+          }
+        }
+
+        // 2. Fallback sinkronisasi lokal antar-tab pada perangkat yang sama
         try {
           const raw = localStorage.getItem(STORAGE_ROOM_PREFIX + code);
           if (raw) {
@@ -2338,6 +2729,7 @@ ATURAN:
             if (localSlot) {
               localSlot.slotType = 'PLAYER';
               localSlot.name = customName;
+              localSlot.guestSessionId = state.guestSessionId;
             }
             sendGuestAction({
               kind: 'CLAIM_TEAM',
@@ -2355,13 +2747,14 @@ ATURAN:
         state.teams = createDefaultTeams('AI');
         state.teams[1].slotType = 'PLAYER';
         state.teams[1].name = customName;
+        state.teams[1].guestSessionId = state.guestSessionId;
         sendGuestAction({
           kind: 'CLAIM_TEAM',
           teamId: state.claimedTeamId,
           teamName: customName,
           guestSessionId: state.guestSessionId
         });
-        showToast(`Menghubungkan tim "${customName}" ke Room ${code}... Pastikan tab Host aktif.`);
+        showToast(`Menghubungkan tim "${customName}" ke Room ${code}...`);
         render();
       },
       leaveOnlineLobby() {
@@ -2369,6 +2762,7 @@ ATURAN:
           clearInterval(state.roomSyncPollId);
           state.roomSyncPollId = null;
         }
+        stopCloudListeners();
         state.onlineSubView = 'CHOOSE';
         state.roomCode = '';
         render();
@@ -2392,16 +2786,20 @@ ATURAN:
         render();
       },
       claimTeam(teamId) {
-        state.claimedTeamId = teamId;
         if (state.mode === 'ONLINE' && state.onlineRole === 'GUEST') {
-          const t = getTeamById(teamId);
-          if (t && t.slotType === 'EMPTY') t.slotType = 'PLAYER';
-          sendGuestAction({ kind: 'CLAIM_TEAM', teamId, teamName: t ? t.name : '' });
+          showToast('Anda hanya dapat mengatur tim Anda sendiri.');
+          return;
         }
+        state.claimedTeamId = teamId;
         render();
       },
       setCategory(cat) {
         state.category = cat;
+        syncRoomSnapshot();
+        render();
+      },
+      setQuestionDifficulty(diff) {
+        state.questionDifficulty = diff;
         syncRoomSnapshot();
         render();
       },
@@ -2438,15 +2836,27 @@ ATURAN:
       },
       renameTeam(teamId, newName) {
         const t = getTeamById(teamId);
-        if (t && newName.trim()) {
-          t.name = newName.trim().slice(0, 26);
-          if (state.mode === 'ONLINE' && state.onlineRole === 'GUEST') {
-            sendGuestAction({ kind: 'RENAME_TEAM', teamId, teamName: t.name });
-          } else {
-            syncRoomSnapshot();
+        if (!t || !newName.trim()) return;
+        if (state.mode === 'ONLINE' && state.onlineRole === 'GUEST') {
+          const isOwn = (t.guestSessionId && t.guestSessionId === state.guestSessionId) || (!t.guestSessionId && state.claimedTeamId === t.id);
+          if (!isOwn) {
+            showToast('Anda hanya dapat mengubah nama tim Anda sendiri!');
+            render();
+            return;
           }
+          t.name = newName.trim().slice(0, 26);
+          sendGuestAction({
+            kind: 'RENAME_TEAM',
+            teamId,
+            teamName: t.name,
+            guestSessionId: state.guestSessionId
+          });
           render();
+          return;
         }
+        t.name = newName.trim().slice(0, 26);
+        syncRoomSnapshot();
+        render();
       },
       setTeamSlotType(teamId, slotType) {
         if (state.mode === 'AI' || state.mode === 'LOCAL') return;
@@ -2537,56 +2947,5 @@ ATURAN:
       render();
     });
   </script>
-  
-<script type="module">
-  import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
-
-  import {
-    getAuth,
-    signInAnonymously
-  } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
-
-  import {
-    getDatabase
-  } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js";
-
-  const firebaseConfig = {
-  apiKey: "AIzaSyAEVbooECfXy3HTLSlp_vSY9R_EkSbGV08",
-  authDomain: "cerdas-cermat-umum.firebaseapp.com",
-  databaseURL: "https://cerdas-cermat-umum-default-rtdb.asia-southeast1.firebasedatabase.app",
-  projectId: "cerdas-cermat-umum",
-  storageBucket: "cerdas-cermat-umum.firebasestorage.app",
-  messagingSenderId: "86715894998",
-  appId: "1:86715894998:web:c6a5b6ebe390e9fc02cd77"
-};
-
-  try {
-    const app = initializeApp(firebaseConfig);
-    const auth = getAuth(app);
-    const database = getDatabase(app);
-
-    window.firebaseApp = app;
-    window.firebaseAuth = auth;
-    window.firebaseDatabase = database;
-
-    window.firebaseReady = signInAnonymously(auth)
-      .then((credential) => {
-        window.firebaseUser = credential.user;
-        console.log("Firebase berhasil terhubung!");
-        console.log("User ID:", credential.user.uid);
-        return credential.user;
-      })
-      .catch((error) => {
-        console.error("Firebase Authentication gagal:", error);
-        throw error;
-      });
-
-  } catch (error) {
-    console.error("Inisialisasi Firebase gagal:", error);
-  }
-</script>
-</body>
-</html>
-
 </body>
 </html>
