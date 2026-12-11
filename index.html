@@ -52,14 +52,15 @@
     // 0. INISIALISASI FIREBASE CLOUD MULTIPLAYER LINTAS PERANGKAT
     // =========================================================================
     const appId = typeof __app_id !== 'undefined' ? __app_id : 'cerdas-cermat-wawasan';
-    let firebaseConfig = null;
-    try {
-      if (typeof __firebase_config !== 'undefined' && __firebase_config) {
-        firebaseConfig = JSON.parse(__firebase_config);
-      }
-    } catch (e) {
-      firebaseConfig = null;
-    }
+    const firebaseConfig = {
+  apiKey: "AIzaSyAEVbooECfXy3HTLSlp_vSY9R_EkSbGV08",
+  authDomain: "cerdas-cermat-umum.firebaseapp.com",
+  databaseURL: "https://cerdas-cermat-umum-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "cerdas-cermat-umum",
+  storageBucket: "cerdas-cermat-umum.firebasestorage.app",
+  messagingSenderId: "86715894998",
+  appId: "1:86715894998:web:c6a5b6ebe390e9fc02cd77"
+};
 
     let fbApp = null;
     let fbDb = null;
