@@ -1,0 +1,22 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "ccw_rooms": {
+      "$roomCode": {
+        ".read": "auth != null",
+        ".write": "auth != null && newData.exists() && newData.child('hostUid').val() === auth.uid && (!data.exists() || data.child('hostUid').val() === auth.uid)",
+        ".validate": "newData.hasChildren(['roomCode', 'hostUid', 'updatedAt']) && newData.child('roomCode').val() === $roomCode && newData.child('hostUid').val() === auth.uid && newData.child('updatedAt').isNumber()"
+      }
+    },
+    "ccw_actions": {
+      "$roomCode": {
+        ".read": "auth != null",
+        "$actionId": {
+          ".write": "auth != null && !data.exists() && newData.child('authUid').val() === auth.uid && newData.child('roomCode').val() === $roomCode",
+          ".validate": "newData.hasChildren(['actionId', 'authUid', 'kind', 'roomCode', 'timestamp']) && newData.child('actionId').isString() && newData.child('authUid').isString() && (newData.child('kind').val() === 'CLAIM_TEAM' || newData.child('kind').val() === 'RENAME_TEAM' || newData.child('kind').val() === 'REBUT' || newData.child('kind').val() === 'ANSWER' || newData.child('kind').val() === 'NEXT_QUESTION') && newData.child('roomCode').val() === $roomCode && newData.child('timestamp').isNumber()"
+        }
+      }
+    }
+  }
+}
