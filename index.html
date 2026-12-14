@@ -1087,7 +1087,8 @@ WAJIB:
       const strictlyFresh = available.filter(
         q => !isDuplicateOrSimilarQuestion(q.pertanyaan, historyTokenSets, exactNormalizedSet)
       );
-      const sourceToShuffle = strictlyFresh.length >= count ? strictlyFresh : available;
+      const hasEnoughFreshQuestions = strictlyFresh.length >= count;
+      const sourceToShuffle = hasEnoughFreshQuestions ? strictlyFresh : available;
 
       // Acak Fisher-Yates
       const copy = [...sourceToShuffle];
@@ -1101,7 +1102,10 @@ WAJIB:
       for (const q of copy) {
         const canonical = normalizeCanonicalQuestion(q.pertanyaan);
         if (!canonical || selectedCanonical.has(canonical)) continue;
-        if (isDuplicateOrSimilarQuestion(q.pertanyaan, [...historyTokenSets, ...selected.map(s => normalizeQuestionTokens(s.pertanyaan))], new Set([...exactNormalizedSet, ...selectedCanonical]))) continue;
+        if (
+          hasEnoughFreshQuestions &&
+          isDuplicateOrSimilarQuestion(q.pertanyaan, [...historyTokenSets, ...selected.map(s => normalizeQuestionTokens(s.pertanyaan))], new Set([...exactNormalizedSet, ...selectedCanonical]))
+        ) continue;
         selected.push(q);
         selectedCanonical.add(canonical);
         if (selected.length >= count) break;
@@ -1835,6 +1839,13 @@ WAJIB:
       } finally {
         state.isGeneratingQuestions = false;
         state.loadingMessage = '';
+      }
+
+      if (drawn.length < totalNeeded) {
+        console.warn(`Paket soal tidak mencukupi: ${drawn.length}/${totalNeeded}`);
+        showToast(`Soal belum mencukupi (${drawn.length}/${totalNeeded}). Silakan coba lagi atau pilih kategori lain.`);
+        render();
+        return;
       }
 
       state.teams.forEach(t => { t.score = 0; });
