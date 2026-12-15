@@ -1061,13 +1061,14 @@ WAJIB:
     }
 
     function drawQuestionsWithAntiRepeat(category, count, difficulty = 'CAMPURAN') {
-      let pool = category === 'CAMPURAN'
+      const categoryPool = category === 'CAMPURAN'
         ? QUESTION_BANK
         : QUESTION_BANK.filter(q => q.kategori === category);
+      let pool = categoryPool.length > 0 ? categoryPool : QUESTION_BANK;
 
       if (difficulty !== 'CAMPURAN') {
         const filteredByLevel = pool.filter(q => (q.level || 'MUDAH') === difficulty);
-        if (filteredByLevel.length >= Math.min(count, 4)) {
+        if (filteredByLevel.length >= count) {
           pool = filteredByLevel;
         }
       }
@@ -1110,6 +1111,19 @@ WAJIB:
         selectedCanonical.add(canonical);
         if (selected.length >= count) break;
       }
+
+      const result = [...selected];
+      if (result.length < count && pool.length > 0) {
+        const reusable = [...pool];
+        for (let i = reusable.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [reusable[i], reusable[j]] = [reusable[j], reusable[i]];
+        }
+        for (let i = 0; result.length < count; i++) {
+          result.push(reusable[i % reusable.length]);
+        }
+      }
+
       selected.forEach(q => used.add(q.id));
       saveUsedQuestionIds(used);
       const bankTexts = [...storedTexts, ...selected.map(q => q.pertanyaan)];
@@ -1119,7 +1133,7 @@ WAJIB:
         return buildQuestionFingerprint(q.topik, q.pertanyaan, correctText);
       })];
       saveUsedQuestionFingerprints(bankFingerprints);
-      return selected;
+      return result;
     }
 
     function distributeQuestionsFairly(drawnPool, activeTeams, questionsPerTeam, difficulty) {
@@ -1827,18 +1841,30 @@ WAJIB:
 
       const totalNeeded = (activeTeams.length * state.questionsPerTeam) + 15;
       let drawn = [];
+      let usedFallbackQuestions = false;
+      let aiGenerationFailed = false;
       try {
         drawn = await generateAIQuestions(state.category, totalNeeded, state.questionDifficulty);
         if (drawn.length < totalNeeded) {
+          usedFallbackQuestions = true;
           const fallbackExtra = drawQuestionsWithAntiRepeat(state.category, totalNeeded - drawn.length, state.questionDifficulty);
           drawn = [...drawn, ...fallbackExtra];
         }
       } catch (err) {
+        usedFallbackQuestions = true;
+        aiGenerationFailed = true;
         drawn = drawQuestionsWithAntiRepeat(state.category, totalNeeded, state.questionDifficulty);
-        showToast('Menggunakan paket soal cadangan teracak.');
       } finally {
         state.isGeneratingQuestions = false;
         state.loadingMessage = '';
+      }
+
+      if (drawn.length < totalNeeded && drawn.length > 0) {
+        usedFallbackQuestions = true;
+        const reusable = [...drawn];
+        for (let i = 0; drawn.length < totalNeeded; i++) {
+          drawn.push(reusable[i % reusable.length]);
+        }
       }
 
       if (drawn.length < totalNeeded) {
@@ -1846,6 +1872,16 @@ WAJIB:
         showToast(`Soal belum mencukupi (${drawn.length}/${totalNeeded}). Silakan coba lagi atau pilih kategori lain.`);
         render();
         return;
+      }
+
+      if (usedFallbackQuestions) {
+        const hasRepeatedQuestions = new Set(drawn.map(q => q.id)).size < drawn.length;
+        const fallbackMessage = hasRepeatedQuestions
+          ? 'Paket dilengkapi dari bank soal; sebagian soal lama diulang karena soal unik tidak mencukupi.'
+          : aiGenerationFailed
+            ? 'AI tidak tersedia; paket soal diambil dari bank lokal.'
+            : 'Paket AI dilengkapi dengan soal dari bank lokal.';
+        showToast(fallbackMessage);
       }
 
       state.teams.forEach(t => { t.score = 0; });
